@@ -40,12 +40,46 @@ Deno.serve(async (req) => {
     const MAX_PAGE = 1000;
     const MIN_PAGE = 10;
     const MAX_ROWS = 200000;
-    const data: Record<string, any[]> = {};
+    // Memory-safe: each table is uploaded on its own (split into parts of
+    // PART_ROWS), so only one chunk is ever held in memory. A single giant
+    // payload made the runtime kill the worker (HTTP 546).
+    const PART_ROWS = 5000;
+    const ts = new Date().toISOString().replace(/[:.]/g, "-");
+    const filename = `backup_${ts}`;
+    let uploads = 0;
+    let lastStatus = 0;
+
+    const upload = async (tableName: string, part: number, rows: any[]) => {
+      const name = `${filename}__${tableName}__part${String(part).padStart(3, "0")}.json`;
+      let response: Response;
+      try {
+        response = await fetch(vpsEndpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ data: { [tableName]: rows }, filename: name, secret: backupSecret }),
+          signal: AbortSignal.timeout(60_000),
+        });
+      } catch (netErr) {
+        throw new Error(
+          `Backup destination unreachable (${vpsEndpoint}). Set the BACKUP_VPS_ENDPOINT secret to a reachable URL or bring the backup server online. Details: ${(netErr as Error).message}`
+        );
+      }
+      const responseText = await response.text();
+      if (!response.ok) throw new Error(`VPS responded ${response.status}: ${responseText}`);
+      uploads++;
+      lastStatus = response.status;
+    };
+
     for (const tableName of tableNames) {
-      const rowsAll: any[] = [];
+      let chunk: any[] = [];
+      let part = 1;
+      let total = 0;
       let from = 0;
       let pageSize = MAX_PAGE;
-      while (from < MAX_ROWS) {
+      while (true) {
+        if (from >= MAX_ROWS) {
+          throw new Error(`Backup aborted: table "${tableName}" exceeds the ${MAX_ROWS} row export limit`);
+        }
         const { data: page, error } = await supabase
           .from(tableName)
           .select("*")
@@ -63,56 +97,29 @@ Deno.serve(async (req) => {
         }
 
         const batch = page || [];
-        rowsAll.push(...batch);
+        for (const r of batch) chunk.push(r);
+        total += batch.length;
+        if (chunk.length >= PART_ROWS) {
+          await upload(tableName, part++, chunk);
+          chunk = [];
+        }
         if (batch.length < pageSize) break;
         from += pageSize;
       }
-
-      if (rowsAll.length >= MAX_ROWS) {
-        throw new Error(
-          `Backup aborted: table "${tableName}" exceeds the ${MAX_ROWS} row export limit`
-        );
-      }
-
-      data[tableName] = rowsAll;
+      // Always upload the last part (also empty tables, so restore sees them).
+      if (chunk.length > 0 || part === 1) await upload(tableName, part, chunk);
+      console.log(`Table ${tableName}: ${total} rows`);
     }
 
-    // Build filename
-    const now = new Date();
-    const ts = now.toISOString().replace(/[:.]/g, "-");
-    const filename = `backup_${ts}.json`;
-
-    // POST to VPS
-    const payload = { data, filename, secret: backupSecret };
-
-    let response: Response;
-    try {
-      response = await fetch(vpsEndpoint, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(60_000),
-      });
-    } catch (netErr) {
-      throw new Error(
-        `Backup destination unreachable (${vpsEndpoint}). Set the BACKUP_VPS_ENDPOINT secret to a reachable URL or bring the backup server online. Details: ${(netErr as Error).message}`
-      );
-    }
-
-
-    const responseText = await response.text();
-
-    if (!response.ok) {
-      throw new Error(`VPS responded ${response.status}: ${responseText}`);
-    }
-
-    console.log(`Backup sent: ${filename}, tables: ${tableNames.length}, VPS: ${response.status}`);
+    const response = { status: lastStatus };
+    console.log(`Backup sent: ${filename}, tables: ${tableNames.length}, uploads: ${uploads}`);
 
     return new Response(
       JSON.stringify({
         success: true,
         filename,
         tables_count: tableNames.length,
+        uploads,
         vps_status: response.status,
       }),
       { headers: { ...corsHeaders, "Content-Type": "application/json" } }
