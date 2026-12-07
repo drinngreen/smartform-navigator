@@ -149,12 +149,27 @@ async function caricaMovimentiRegistro(cfg: RegistroCfg): Promise<RigaRegistro[]
 async function leggiRegistratiRentri(cfg: RegistroCfg) {
   const perFir = new Map<string, EsitoTrasmissione>();
   const perDati = new Map<string, EsitoTrasmissione>();
-  const { movimenti } = await leggiMovimentiRegistroRentri(
-    cfg.cliente as RentriCliente,
-    cfg.registroId,
-    "2025-01-01",
-    "2027-12-31",
-  );
+  // Il RENTRI restituisce al massimo 100 movimenti per lettura: si legge a finestre e si divide se piena.
+  const iso = (d: Date) => d.toISOString().slice(0, 10);
+  const leggiFinestra = async (da: Date, a: Date): Promise<any[]> => {
+    const { movimenti: m } = await leggiMovimentiRegistroRentri(cfg.cliente as RentriCliente, cfg.registroId, iso(da), iso(a));
+    if (m.length >= 100 && a.getTime() > da.getTime()) {
+      const mid = new Date(da.getTime() + Math.floor((a.getTime() - da.getTime()) / 86400000 / 2) * 86400000);
+      const dopo = new Date(mid.getTime() + 86400000);
+      return [...(await leggiFinestra(da, mid)), ...(await leggiFinestra(dopo, a))];
+    }
+    return m;
+  };
+  const finestre: [Date, Date][] = [];
+  const oggi = new Date();
+  for (let d = new Date(Date.UTC(2026, 0, 1)); d <= oggi; d = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1))) {
+    finestre.push([d, new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0))]);
+  }
+  const movimenti: any[] = [];
+  for (let i = 0; i < finestre.length; i += 3) {
+    const blocchi = await Promise.all(finestre.slice(i, i + 3).map(([da, a]) => leggiFinestra(da, a)));
+    blocchi.forEach((b) => movimenti.push(...b));
+  }
   movimenti
     .filter((mv) => !mv.annullato)
     .forEach((mv) => {
