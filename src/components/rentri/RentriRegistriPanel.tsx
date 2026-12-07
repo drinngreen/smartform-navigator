@@ -171,6 +171,23 @@ async function leggiRegistratiRentri(cfg: RegistroCfg) {
   return { perFir, perDati };
 }
 
+/** Invii già confermati salvati in archivio (import CSV/XLSX ufficiali e invii dal software). */
+async function leggiArchivioInvii(registroIds: string[]) {
+  const out: any[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await supabase
+      .from("rentri_registro_esiti" as any)
+      .select("id,registro_id,registro_label,data_movimento,numero_interno,movimento,cer,quantita_kg,numero_fir,progressivi,identificativi_rentri,esito,origine")
+      .in("registro_id", registroIds)
+      .order("data_movimento", { ascending: false })
+      .range(from, from + 999);
+    if (error) throw error;
+    out.push(...((data ?? []) as any[]));
+    if (!data || data.length < 1000) break;
+  }
+  return out;
+}
+
 export function RentriRegistriPanel({ registroIniziale }: { registroIniziale?: VistaId } = {}) {
   const [vista, setVista] = useState<VistaId>(registroIniziale ?? "MULTY_IMPIANTO");
   const [filtro, setFiltro] = useState<Filtro>("tutti");
@@ -214,6 +231,37 @@ export function RentriRegistriPanel({ registroIniziale }: { registroIniziale?: V
     },
   });
 
+  const registroIds = useMemo(() => [...new Set(cfgs.map((c) => c.registroId))], [cfgs]);
+  const { data: archivio, isFetching: isFetchingArchivio } = useQuery({
+    queryKey: ["rentri-archivio-invii", registroIds.join(",")],
+    queryFn: () => leggiArchivioInvii(registroIds),
+  });
+  const [archivioMostra, setArchivioMostra] = useState(200);
+  const archivioKg = useMemo(() => (archivio ?? []).reduce((t, r) => t + Number(r.quantita_kg ?? 0), 0), [archivio]);
+
+  /** Indici RENTRI live + archivio invii confermati. */
+  const indici = useMemo(() => {
+    const m = new Map<RegistroId, { perFir: Map<string, EsitoTrasmissione>; perDati: Map<string, EsitoTrasmissione> }>();
+    for (const c of cfgs) {
+      const live = registrati?.get(c.id);
+      const perFir = new Map(live?.perFir ?? []);
+      const perDati = new Map(live?.perDati ?? []);
+      (archivio ?? []).filter((a) => a.registro_id === c.registroId).forEach((a) => {
+        const esito: EsitoTrasmissione = {
+          stato: "REGISTRATO",
+          progressivi: (a.progressivi ?? []).map(String),
+          identificativi: a.identificativi_rentri ?? [],
+          etichetta: "INVIATO",
+        };
+        if (a.numero_fir) { const k = normalizzaNumeroFir(a.numero_fir); if (k && !perFir.has(k)) perFir.set(k, esito); }
+        const kd = chiaveDatiMovimento(a.data_movimento, a.cer, Number(a.quantita_kg));
+        if (kd && !perDati.has(kd)) perDati.set(kd, esito);
+      });
+      m.set(c.id, { perFir, perDati });
+    }
+    return m;
+  }, [cfgs, registrati, archivio]);
+
   /** Tutti i movimenti in ordine cronologico inverso con il rispettivo stato. */
   const righe = useMemo(() => {
     const list = [...(movimenti ?? [])];
@@ -225,7 +273,7 @@ export function RentriRegistriPanel({ registroIniziale }: { registroIniziale?: V
     });
     const vuoto = { perFir: new Map<string, EsitoTrasmissione>(), perDati: new Map<string, EsitoTrasmissione>() };
     return list.map((r) => {
-      const idx = registrati?.get(r.registroId) ?? vuoto;
+      const idx = indici.get(r.registroId) ?? vuoto;
       return {
         riga: r,
         esito: statoRigaRegistro({
@@ -238,7 +286,7 @@ export function RentriRegistriPanel({ registroIniziale }: { registroIniziale?: V
         }),
       };
     });
-  }, [movimenti, registrati]);
+  }, [movimenti, indici]);
 
   const inviati = useMemo(() => righe.filter((x) => x.esito), [righe]);
   const daInviare = useMemo(() => righe.filter((x) => !x.esito), [righe]);
@@ -367,6 +415,61 @@ export function RentriRegistriPanel({ registroIniziale }: { registroIniziale?: V
         Tutti i movimenti fino al <strong className="text-foreground">{fmtData(CONFINE_STORICO_INVIATI)}</strong>{" "}
         risultano già trasmessi da terminale e non sono più inviabili.
       </p>
+
+      <div className="rounded-xl border border-primary/40 bg-primary/5 p-4 space-y-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <CheckCircle2 size={16} className="text-primary" />
+          <h4 className="text-sm font-bold">Invii confermati dal RENTRI (archivio registri)</h4>
+          <span className="text-xs text-muted-foreground">
+            {isFetchingArchivio ? "Caricamento…" : `${(archivio ?? []).length.toLocaleString("it-IT")} movimenti — ${archivioKg.toLocaleString("it-IT", { maximumFractionDigits: 3 })} kg`}
+          </span>
+          <button type="button" className="ml-auto rounded-lg bg-secondary px-3 py-1.5 text-xs font-semibold hover:bg-secondary/70"
+            onClick={() => exportToExcel((archivio ?? []).map((a) => ({ ...a, progressivi: (a.progressivi ?? []).join(", "), identificativi_rentri: (a.identificativi_rentri ?? []).join(", ") })),
+              [
+                { header: "Registro", key: "registro_label", width: 28 },
+                { header: "Data", key: "data_movimento", width: 12 },
+                { header: "Movimento", key: "movimento", width: 10 },
+                { header: "CER", key: "cer", width: 10 },
+                { header: "Kg", key: "quantita_kg", width: 12 },
+                { header: "FIR", key: "numero_fir", width: 22 },
+                { header: "Progressivo", key: "progressivi", width: 14 },
+                { header: "ID RENTRI", key: "identificativi_rentri", width: 30 },
+                { header: "Origine", key: "origine", width: 30 },
+              ] as any, `invii-rentri-${String(vista).toLowerCase()}`, "Invii")}>
+            <FileSpreadsheet size={12} className="inline mr-1" />Excel
+          </button>
+        </div>
+        <div className="max-h-[420px] overflow-auto rounded-lg border border-border/40">
+          <table className="w-full text-xs">
+            <thead className="sticky top-0 bg-card">
+              <tr className="text-left text-muted-foreground">
+                {vista === "TUTTI" && <th className="px-2 py-1.5">Registro</th>}
+                <th className="px-2 py-1.5">Data</th><th className="px-2 py-1.5">Mov.</th><th className="px-2 py-1.5">CER</th>
+                <th className="px-2 py-1.5 text-right">Kg</th><th className="px-2 py-1.5">FIR</th><th className="px-2 py-1.5">Progressivo</th><th className="px-2 py-1.5">ID RENTRI</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(archivio ?? []).slice(0, archivioMostra).map((a) => (
+                <tr key={a.id} className="border-t border-border/30">
+                  {vista === "TUTTI" && <td className="px-2 py-1">{a.registro_label ?? a.registro_id}</td>}
+                  <td className="px-2 py-1 whitespace-nowrap">{fmtData(a.data_movimento)}</td>
+                  <td className="px-2 py-1">{a.movimento}</td>
+                  <td className="px-2 py-1 font-mono">{a.cer}</td>
+                  <td className="px-2 py-1 text-right">{Number(a.quantita_kg ?? 0).toLocaleString("it-IT", { maximumFractionDigits: 3 })}</td>
+                  <td className="px-2 py-1 font-mono">{a.numero_fir ?? "—"}</td>
+                  <td className="px-2 py-1 font-mono">{(a.progressivi ?? []).join(", ")}</td>
+                  <td className="px-2 py-1 font-mono">{(a.identificativi_rentri ?? []).join(", ") || "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {(archivio ?? []).length > archivioMostra && (
+          <button type="button" className="text-xs font-semibold text-primary" onClick={() => setArchivioMostra((n) => n + 500)}>
+            Mostra altri ({((archivio ?? []).length - archivioMostra).toLocaleString("it-IT")} rimanenti)
+          </button>
+        )}
+      </div>
 
       {isLoading ? (
         <p className="text-sm text-muted-foreground">Caricamento registro...</p>
