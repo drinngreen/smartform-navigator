@@ -5,6 +5,3 @@ verify_jwt = false
 
 [functions.sibill-webhook]
 verify_jwt = false
-
-[functions.bent-bridge]
-verify_jwt = false
