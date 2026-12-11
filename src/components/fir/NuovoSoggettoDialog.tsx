@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -56,6 +57,7 @@ export function NuovoSoggettoDialog({
   denominazioneIniziale = "",
   onCreated,
 }: NuovoSoggettoDialogProps) {
+  const queryClient = useQueryClient();
   const [form, setForm] = useState({ ...EMPTY, ragioneSociale: denominazioneIniziale });
   const [categoria, setCategoria] = useState(categoriaIniziale.toUpperCase());
   const [saving, setSaving] = useState(false);
@@ -95,6 +97,10 @@ export function NuovoSoggettoDialog({
       ]
         .filter(Boolean)
         .join(" - ");
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["rubrica_contatti"] }),
+        queryClient.invalidateQueries({ queryKey: ["anagrafica-aziende-mp"] }),
+      ]);
       toast.success("Soggetto salvato in anagrafica e in rubrica");
       onCreated?.({
         ...res,
@@ -119,6 +125,7 @@ export function NuovoSoggettoDialog({
       <div className="space-y-1" key={key}>
         <Label className={`text-xs ${error ? "text-destructive" : "text-muted-foreground"}`}>{label}</Label>
         <Input
+          aria-label={label}
           value={form[key]}
           onChange={(e) => set(key, e.target.value)}
           aria-invalid={error ? true : undefined}

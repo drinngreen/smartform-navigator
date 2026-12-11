@@ -6722,6 +6722,7 @@ export type Database = {
       rubrica_contatti: {
         Row: {
           anagrafica_id: string | null
+          anagrafica_mp_id: string | null
           autorizzazioni: string | null
           cap: string | null
           categoria: string
@@ -6748,6 +6749,7 @@ export type Database = {
         ComputedFields: never
         Insert: {
           anagrafica_id?: string | null
+          anagrafica_mp_id?: string | null
           autorizzazioni?: string | null
           cap?: string | null
           categoria?: string
@@ -6773,6 +6775,7 @@ export type Database = {
         }
         Update: {
           anagrafica_id?: string | null
+          anagrafica_mp_id?: string | null
           autorizzazioni?: string | null
           cap?: string | null
           categoria?: string
@@ -6802,6 +6805,13 @@ export type Database = {
             columns: ["anagrafica_id"]
             isOneToOne: false
             referencedRelation: "erp_anagrafiche"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "rubrica_contatti_anagrafica_mp_id_fkey"
+            columns: ["anagrafica_mp_id"]
+            isOneToOne: false
+            referencedRelation: "anagrafica_aziende_mp"
             referencedColumns: ["id"]
           },
           {

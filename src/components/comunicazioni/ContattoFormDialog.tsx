@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -38,6 +39,7 @@ const EMPTY = {
 
 export function ContattoFormDialog({ open, onOpenChange, tenantId, prefill, contatto, onSaved }: ContattoFormDialogProps) {
   const isEdit = Boolean(contatto?.id);
+  const queryClient = useQueryClient();
   const [form, setForm] = useState({
     ...EMPTY,
     telefono: prefill?.telefono || "",
@@ -52,7 +54,7 @@ export function ContattoFormDialog({ open, onOpenChange, tenantId, prefill, cont
     if (contatto) {
       // Il codice SDI non è in rubrica: si legge dall'anagrafica aziende collegata
       fetchCodiceSdi({
-        anagraficaId: contatto.anagrafica_id,
+        anagraficaId: contatto.anagrafica_mp_id,
         codiceFiscale: contatto.codice_fiscale,
         partitaIva: contatto.partita_iva,
       }).then((sdi) => setForm((p) => ({ ...p, codice_sdi: p.codice_sdi || sdi })));
@@ -126,7 +128,11 @@ export function ContattoFormDialog({ open, onOpenChange, tenantId, prefill, cont
         })
         .eq("id", res.contatto_id);
       if (error) throw error;
-      toast.success(isEdit ? "Contatto aggiornato (rubrica e tendine)" : "Contatto salvato in rubrica e anagrafica");
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["rubrica_contatti"] }),
+        queryClient.invalidateQueries({ queryKey: ["anagrafica-aziende-mp"] }),
+      ]);
+      toast.success(isEdit ? "Contatto aggiornato anche nelle tendine dei formulari" : "Contatto salvato in rubrica e anagrafica");
       onOpenChange(false);
       onSaved?.();
     } catch (e: any) {
@@ -139,7 +145,7 @@ export function ContattoFormDialog({ open, onOpenChange, tenantId, prefill, cont
   const f = (key: keyof typeof EMPTY, label: string) => (
     <div className="space-y-1" key={key}>
       <Label className="text-xs text-muted-foreground">{label}</Label>
-      <Input value={form[key]} onChange={(e) => setForm((p) => ({ ...p, [key]: e.target.value }))} className="h-8 text-sm" />
+      <Input aria-label={label} value={form[key]} onChange={(e) => setForm((p) => ({ ...p, [key]: e.target.value }))} className="h-8 text-sm" />
     </div>
   );
 

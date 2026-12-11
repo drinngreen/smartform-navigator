@@ -86,3 +86,8 @@
 - [x] Corretta perdita/alterazione di date, quantità e altri campi, senza scritture operative o invii RENTRI
 - [x] Regressioni e verifica interfaccia autenticata completate; salvataggio/rilettura provato sui mapper, nessun dato reale creato
 - [x] Allarme giacenze negative con pulsante RISOLVI: motivo per CER e formulari di carico accettati sul RENTRI da confermare a mano (28/11/2026)
+
+## Anagrafiche e formulari 11/12/2026
+- [x] Collegare stabilmente contatto e azienda anche quando cambiano denominazione, CF o P.IVA, senza duplicati
+- [x] Propagare il salvataggio alle tendine e al formulario aperto, senza riscrivere FIR inviati o storici
+- [x] Provare modifica e rilettura con un contatto temporaneo, poi eliminare ogni traccia della prova; 268 test e 5/5 rotte superati

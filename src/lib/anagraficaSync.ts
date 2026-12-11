@@ -72,10 +72,11 @@ export async function upsertSoggetto(input: SoggettoInput): Promise<SoggettoResu
   // Se il campo è stato passato (anche vuoto) va sempre scritto: così si può anche cancellare.
   if (input.codiceSdi !== undefined && res?.azienda_id) {
     const sdi = input.codiceSdi.trim().toUpperCase();
-    await supabase
+    const { error: sdiError } = await supabase
       .from("anagrafica_aziende_mp")
       .update({ codice_destinatario: sdi || null })
       .eq("id", res.azienda_id);
+    if (sdiError) throw sdiError;
   }
   return res;
 }

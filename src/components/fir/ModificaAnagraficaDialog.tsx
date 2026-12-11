@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { AutorizzazioniAnagraficaEditor, type AutorizzazioniEditorHandle } from "@/components/fir/AutorizzazioniAnagraficaEditor";
 import { useRef } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 
 export interface AnagraficaModificata {
   id: string;
@@ -43,6 +44,7 @@ export function ModificaAnagraficaDialog({ aziendaId, open, onOpenChange, onSave
   onOpenChange: (v: boolean) => void;
   onSaved?: (a: AnagraficaModificata) => void;
 }) {
+  const queryClient = useQueryClient();
   const [form, setForm] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -72,7 +74,8 @@ export function ModificaAnagraficaDialog({ aziendaId, open, onOpenChange, onSave
     const okAut = await autRef.current?.salva();
     setSaving(false);
     if (okAut === false) return;
-    toast.success("Anagrafica aggiornata");
+    await queryClient.invalidateQueries({ queryKey: ["anagrafica-aziende-mp"] });
+    toast.success("Anagrafica aggiornata anche nel formulario");
     onSaved?.({
       id: aziendaId,
       ragione_sociale: form.ragione_sociale?.trim() ?? "",
