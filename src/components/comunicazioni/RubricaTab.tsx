@@ -145,6 +145,15 @@ export function RubricaTab({ basePath = "/admin", tenantId: tenantIdOverride }: 
                       {c.ragione_sociale && c.cognome && (
                         <div className="text-xs text-muted-foreground">{c.nome} {c.cognome}</div>
                       )}
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="mt-2 h-7 gap-1.5 border-primary/40 px-2.5 text-xs text-primary hover:bg-primary/10"
+                        aria-label={`Modifica contatto ${c.ragione_sociale || `${c.nome} ${c.cognome || ""}`.trim()}`}
+                        onClick={() => setEditing(c)}
+                      >
+                        <Pencil className="h-3.5 w-3.5" /> Modifica
+                      </Button>
                     </td>
                     <td className="p-3 text-muted-foreground text-xs">{c.codice_fiscale || c.partita_iva || "—"}</td>
                     <td className="p-3 text-muted-foreground text-xs">
@@ -159,8 +168,7 @@ export function RubricaTab({ basePath = "/admin", tenantId: tenantIdOverride }: 
                         {c.telefono && <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => navigate(`${basePath}/sms?to=${encodeURIComponent(c.telefono!)}`)}><Phone className="h-3.5 w-3.5" /></Button>}
                         {c.cellulare && <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => navigate(`${basePath}/whatsapp?to=${encodeURIComponent(c.cellulare!)}`)}><MessageSquare className="h-3.5 w-3.5" /></Button>}
                         {c.email && <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => navigate(`${basePath}/email?to=${encodeURIComponent(c.email!)}`)}><Mail className="h-3.5 w-3.5" /></Button>}
-                        <Button variant="ghost" size="icon" className="h-7 w-7 text-primary" title="Modifica contatto" onClick={() => setEditing(c)}><Pencil className="h-3.5 w-3.5" /></Button>
-                        <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive" onClick={() => handleDelete(c.id)}><Trash2 className="h-3.5 w-3.5" /></Button>
+                        <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive" title="Elimina contatto" aria-label={`Elimina contatto ${c.ragione_sociale || `${c.nome} ${c.cognome || ""}`.trim()}`} onClick={() => handleDelete(c.id)}><Trash2 className="h-3.5 w-3.5" /></Button>
                       </div>
                     </td>
                   </tr>
