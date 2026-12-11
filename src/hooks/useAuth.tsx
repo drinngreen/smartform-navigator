@@ -84,18 +84,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   // Nessuna chiamata di bootstrap può bloccare la UI: ogni step ha un timeout.
   const withTimeout = async <T,>(p: Promise<T>, ms: number, label: string): Promise<T | null> => {
-    return await Promise.race([
-      p.catch((e) => {
-        console.warn(`[Auth] ${label} failed:`, e);
-        return null as any;
-      }),
-      new Promise<null>((resolve) =>
-        setTimeout(() => {
-          console.warn(`[Auth] ${label} timeout (${ms}ms)`);
-          resolve(null);
-        }, ms)
-      ),
-    ]);
+    let timeoutId: number | undefined;
+    const timeout = new Promise<null>((resolve) => {
+      timeoutId = window.setTimeout(() => {
+        console.warn(`[Auth] ${label} timeout (${ms}ms)`);
+        resolve(null);
+      }, ms);
+    });
+
+    try {
+      return await Promise.race([
+        p.catch((e) => {
+          console.warn(`[Auth] ${label} failed:`, e);
+          return null as any;
+        }),
+        timeout,
+      ]);
+    } finally {
+      // Il timer non deve segnalare un timeout dopo una risposta già arrivata.
+      if (timeoutId !== undefined) window.clearTimeout(timeoutId);
+    }
   };
 
   const fetchUserData = async (userId: string, userEmail?: string) => {
@@ -157,17 +165,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   useEffect(() => {
-    let initialLoad = true;
     let mounted = true;
+    let bootstrapFinished = false;
+    let loadedSessionKey: string | null = null;
+
+    const finishBootstrap = () => {
+      bootstrapFinished = true;
+      window.clearTimeout(forceUnlockTimer);
+    };
 
     const forceUnlockTimer = window.setTimeout(() => {
-      if (mounted) {
+      if (mounted && !bootstrapFinished) {
         console.warn("[Auth] bootstrap timeout, forcing UI unlock");
         setIsLoading(false);
         setIsRoleReady(true);
       }
     }, 7000);
-
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
       (_event, session) => {
@@ -176,47 +189,32 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setUser(session?.user ?? null);
 
         if (!session?.user) {
+          loadedSessionKey = null;
           setProfile(null);
           setRole(null);
           setIsRoleReady(true);
           setIsLoading(false);
+          finishBootstrap();
           return;
         }
 
-        // For initial load, getSession handles it below
-        if (!initialLoad) {
-          // Un rinnovo silenzioso del token non deve smontare l'intera UI:
-          // i formulari aperti contengono lavoro locale non ancora salvato.
-          fetchUserData(session.user.id, session.user.email)
-            .catch((error) => {
-              console.error("[Auth] onAuthStateChange fetchUserData failed:", error);
-            })
-        }
+        // Alcuni browser consegnano INITIAL_SESSION e SIGNED_IN per la stessa
+        // sessione ripristinata: il profilo va letto una sola volta.
+        const sessionKey = `${session.user.id}:${session.access_token}`;
+        if (sessionKey === loadedSessionKey) return;
+        loadedSessionKey = sessionKey;
+
+        // INITIAL_SESSION avvia subito anche il recupero del profilo. Una seconda
+        // chiamata a getSession qui può restare in attesa sullo stesso lock e
+        // lasciare la pagina sul loader nonostante la sessione sia disponibile.
+        // Non attendiamo nel callback per non bloccare gli eventi di accesso.
+        fetchUserData(session.user.id, session.user.email)
+          .catch((error) => {
+            console.error("[Auth] onAuthStateChange fetchUserData failed:", error);
+          })
+          .finally(finishBootstrap);
       }
     );
-
-    supabase.auth.getSession()
-      .then(async ({ data: { session } }) => {
-        if (!mounted) return;
-        setSession(session);
-        setUser(session?.user ?? null);
-
-        if (!session?.user) setIsRoleReady(true);
-        if (session?.user) {
-          try {
-            await fetchUserData(session.user.id, session.user.email);
-          } catch (error) {
-            console.error("[Auth] initial fetchUserData failed:", error);
-          }
-        }
-      })
-      .catch((error) => {
-        console.error("[Auth] getSession failed:", error);
-      })
-      .finally(() => {
-        initialLoad = false;
-        if (mounted) setIsLoading(false);
-      });
 
     return () => {
       mounted = false;
