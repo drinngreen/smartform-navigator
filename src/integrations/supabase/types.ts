@@ -564,6 +564,93 @@ export type Database = {
         }
         Relationships: []
       }
+      bent_bridge_giacenze_base: {
+        Row: {
+          cer: string
+          descrizione: string
+          saldo: number
+        }
+        ComputedFields: never
+        Insert: {
+          cer: string
+          descrizione?: string
+          saldo?: number
+        }
+        Update: {
+          cer?: string
+          descrizione?: string
+          saldo?: number
+        }
+        Relationships: []
+      }
+      bent_bridge_keys: {
+        Row: {
+          active: boolean
+          come_utente: string | null
+          created_at: string
+          id: string
+          key_hash: string
+          label: string
+          tenant_id: string
+          tenants: string[] | null
+        }
+        ComputedFields: never
+        Insert: {
+          active?: boolean
+          come_utente?: string | null
+          created_at?: string
+          id?: string
+          key_hash: string
+          label?: string
+          tenant_id: string
+          tenants?: string[] | null
+        }
+        Update: {
+          active?: boolean
+          come_utente?: string | null
+          created_at?: string
+          id?: string
+          key_hash?: string
+          label?: string
+          tenant_id?: string
+          tenants?: string[] | null
+        }
+        Relationships: []
+      }
+      bent_bridge_log: {
+        Row: {
+          at: string
+          azione: string | null
+          dettaglio: Json | null
+          id: number
+          ms: number | null
+          ok: boolean | null
+          operatore: string | null
+          tenant_id: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          at?: string
+          azione?: string | null
+          dettaglio?: Json | null
+          id?: number
+          ms?: number | null
+          ok?: boolean | null
+          operatore?: string | null
+          tenant_id?: string | null
+        }
+        Update: {
+          at?: string
+          azione?: string | null
+          dettaglio?: Json | null
+          id?: number
+          ms?: number | null
+          ok?: boolean | null
+          operatore?: string | null
+          tenant_id?: string | null
+        }
+        Relationships: []
+      }
       call_cost_adjustments: {
         Row: {
           amount: number
@@ -7627,6 +7714,25 @@ export type Database = {
       auto_distribute_fir_numbers: {
         Args: Record<PropertyKey, never>
         Returns: number
+      }
+      bent_bridge: {
+        Args: {
+          azione: string
+          chiave: string
+          operatore?: string
+          parametri?: Json
+        }
+        Returns: Json
+      }
+      bent_bridge_giacenze: { Args: { m: string }; Returns: Json }
+      bent_bridge_scrivi: {
+        Args: {
+          azione: string
+          chiave: string
+          operatore?: string
+          parametri?: Json
+        }
+        Returns: Json
       }
       bootstrap_admin_role: {
         Args: Record<PropertyKey, never>
