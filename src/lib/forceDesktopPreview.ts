@@ -5,7 +5,19 @@
  */
 const DESKTOP_WIDTH = 1440;
 
+/** Dentro Bent Cloud (scheda «DragonRifiuti completo») l'app deve restare quella vera, anche da telefono. */
+function isInBent(): boolean {
+  try {
+    const anc = (window.location as Location & { ancestorOrigins?: DOMStringList }).ancestorOrigins;
+    const origini = [document.referrer, ...(anc ? Array.from(anc) : [])].join(" ");
+    return /bent\.chat|bentaiassistant\.lovable\.app|200c7c03-a3ed-438e-8452-33901b9dda16/.test(origini);
+  } catch {
+    return false;
+  }
+}
+
 function isInEditorPreview(): boolean {
+  if (isInBent()) return false;
   try {
     return window.self !== window.top;
   } catch {
