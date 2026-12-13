@@ -22,7 +22,8 @@ interface Riga {
   _rimuovi?: boolean;
 }
 
-const vuota = (): Riga => ({ tipo: "", numero_autorizzazione: "", ente_rilascio: "", data_inizio: "", durata_anni: "", data_scadenza: "", operazioni: "", note: "" });
+// una nuova autorizzazione parte da R13 (il 99% dei casi), si cambia quando è R4 o R5
+const vuota = (): Riga => ({ tipo: "", numero_autorizzazione: "", ente_rilascio: "", data_inizio: "", durata_anni: "", data_scadenza: "", operazioni: "R13", note: "" });
 
 /** Autorizzazioni del soggetto, modificabili dal formulario: tipologia, emissione, durata, scadenza, operazioni di destinazione. */
 export const AutorizzazioniAnagraficaEditor = forwardRef<AutorizzazioniEditorHandle, { clienteId: string; tenantId: string | null }>(

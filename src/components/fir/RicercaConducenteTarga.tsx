@@ -4,9 +4,12 @@ import { supabase } from "@/lib/supabaseClient";
 import { filtraTarghe, normalizzaTargaTesto, ordinaTarghePerCognome } from "@/lib/targaOrdinamento";
 
 export interface SceltaConducenteTarga {
+  /** Autista scelto esplicitamente (vuoto quando si è scelta una targa). */
   conducente: string;
   targa: string;
   rimorchio: string;
+  /** Autista abituale del mezzo: si usa solo se nel formulario non c'è già un autista. */
+  conducenteAbituale?: string;
 }
 
 type Risultato =
@@ -111,7 +114,8 @@ export function RicercaConducenteTarga({ onSelect }: { onSelect: (s: SceltaCondu
 
   const scegli = (r: Risultato) => {
     if (r.tipo === "targa") {
-      onSelect({ conducente: r.conducente, targa: r.targa, rimorchio: r.rimorchio });
+      // la targa non è legata a un autista: chi guida può essere un altro (camion condivisi in famiglia)
+      onSelect({ conducente: "", conducenteAbituale: r.conducente, targa: r.targa, rimorchio: r.rimorchio });
       setScelto([r.conducente, r.targa].filter(Boolean).join(" · "));
     } else {
       onSelect({ conducente: r.conducente, targa: "", rimorchio: "" });

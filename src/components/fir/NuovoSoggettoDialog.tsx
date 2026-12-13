@@ -7,6 +7,8 @@ import { autoValidateByLabel } from "@/lib/fieldValidation";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import { CATEGORIE_SOGGETTO, upsertSoggetto, type SoggettoResult } from "@/lib/anagraficaSync";
+import { supabase } from "@/lib/supabaseClient";
+import { chiaveFiscale, chiaveNome, completezza, giaPresenti, type Ditta } from "@/lib/ditteDoppioni";
 
 export interface NuovoSoggettoDialogProps {
   open: boolean;
@@ -61,14 +63,25 @@ export function NuovoSoggettoDialog({
   const [form, setForm] = useState({ ...EMPTY, ragioneSociale: denominazioneIniziale });
   const [categoria, setCategoria] = useState(categoriaIniziale.toUpperCase());
   const [saving, setSaving] = useState(false);
+  // the same company may already be in the archive under another spelling: say so before creating a duplicate
+  const [simili, setSimili] = useState<Ditta[] | null>(null);
 
   const set = (k: keyof typeof EMPTY, v: string) => setForm((p) => ({ ...p, [k]: v }));
 
-  const handleSave = async () => {
+  const handleSave = async (forza = false) => {
     if (!form.ragioneSociale.trim()) {
       toast.error("La denominazione è obbligatoria");
       return;
     }
+    if (!forza) {
+      const nuova: Ditta = { id: "", ragione_sociale: form.ragioneSociale, partita_iva: form.partitaIva, codice_fiscale: form.codiceFiscale };
+      const f = chiaveFiscale(nuova).replace(/[^A-Z0-9]/g, ""); const parola = chiaveNome(form.ragioneSociale).slice(0, 5); const w = (form.ragioneSociale.trim().split(/\s+/)[0] || "").replace(/[^\p{L}\p{N}]/gu, "");
+      let q = (supabase as any).from("anagrafica_aziende_mp").select("id,ragione_sociale,partita_iva,codice_fiscale,indirizzo,citta,provincia,cap,email,pec,telefono,codice_destinatario,attivo").eq("tenant_id", tenantId).eq("attivo", true).limit(60);
+      q = f.length >= 8 ? q.or(`partita_iva.ilike.%${f}%,codice_fiscale.ilike.%${f}%,ragione_sociale.ilike.%${w}%`) : q.ilike("ragione_sociale", `%${w}%`);
+      const { data } = await q; const g = giaPresenti(nuova, (data || []) as Ditta[]);
+      if (g.length && parola) { setSimili(g); return; }
+    }
+    setSimili(null);
     setSaving(true);
     try {
       const res = await upsertSoggetto({
@@ -183,9 +196,16 @@ export function NuovoSoggettoDialog({
         </div>
         {f("autorizzazioni", "Autorizzazioni")}
         {f("note", "Note")}
+        {simili && simili.length > 0 && (
+          <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm space-y-1">
+            <p className="font-medium text-amber-200">Questa ditta sembra già in archivio: sceglila dalla tendina «Preset» del formulario invece di crearne un doppione.</p>
+            {simili.map((x) => <p key={x.id} className="text-xs">{x.ragione_sociale} · {[x.partita_iva || x.codice_fiscale, x.citta].filter(Boolean).join(" · ")} · completa {completezza(x)}%</p>)}
+            <Button size="sm" variant="ghost" className="text-amber-200 px-0" onClick={() => void handleSave(true)}>È un'altra ditta: salva comunque</Button>
+          </div>
+        )}
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>Annulla</Button>
-          <Button onClick={handleSave} disabled={saving || hasErrors}>{saving ? "Salvataggio..." : hasErrors ? "Correggi i campi in rosso" : "Salva e compila"}</Button>
+          <Button onClick={() => void handleSave()} disabled={saving || hasErrors}>{saving ? "Salvataggio..." : hasErrors ? "Correggi i campi in rosso" : "Salva e compila"}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

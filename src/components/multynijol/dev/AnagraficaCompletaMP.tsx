@@ -16,6 +16,8 @@ import { toast } from "sonner";
 import { exportToExcel, exportToPdf } from "@/lib/exportUtils";
 import * as XLSX from "xlsx";
 import { AnagraficaDettaglioDialog } from "./AnagraficaDettaglioDialog";
+import { DoppioniDitteDialog } from "./DoppioniDitteDialog";
+import { completezza, giaPresenti, trovaDoppioni, type Ditta } from "@/lib/ditteDoppioni";
 
 const MULTY_TENANT_CANDIDATES = [
   "77ec9a3d-602e-438f-97bf-1c69abd8f691",
@@ -81,6 +83,9 @@ export function AnagraficaCompletaMP() {
   const [detailId, setDetailId] = useState<{ id: string; nome: string } | null>(null);
   const [form, setForm] = useState(emptyForm());
   const [importing, setImporting] = useState(false);
+  const [vediDoppioni, setVediDoppioni] = useState(false);
+  // before a NEW company is saved: the cards that are probably the same one
+  const [simili, setSimili] = useState<Ditta[] | null>(null);
   const tenantId = MULTY_TENANT_CANDIDATES[0];
 
   const { data: aziende, isLoading, refetch } = useQuery({
@@ -138,9 +143,11 @@ export function AnagraficaCompletaMP() {
     setShowForm(true);
   };
 
-  const handleSave = async () => {
+  const handleSave = async (forza = false) => {
     if (!tenantId) { toast.error("Tenant Multyproget non trovato"); return; }
     if (!form.ragione_sociale.trim()) { toast.error("Ragione sociale obbligatoria"); return; }
+    if (!editId && !forza) { const g = giaPresenti({ ...(form as unknown as Ditta), id: "" }, (aziende || []) as Ditta[]); if (g.length) { setSimili(g); return; } }
+    setSimili(null);
     const payload = { ...form, tenant_id: tenantId };
     if (editId) {
       const { error } = await supabase.from("anagrafica_aziende_mp" as any).update(payload as any).eq("id", editId);
@@ -364,6 +371,10 @@ export function AnagraficaCompletaMP() {
         <Button onClick={openNew} className="gap-2 bg-emerald-600 hover:bg-emerald-700">
           <Plus className="h-4 w-4" /> Nuova Azienda
         </Button>
+        {(() => { const n = trovaDoppioni((aziende || []) as Ditta[]).length; return n > 0 ? (
+          <Button variant="outline" size="sm" onClick={() => setVediDoppioni(true)} className="gap-1 border-amber-500/40 text-amber-300 hover:bg-amber-500/10">
+            Doppioni da sistemare ({n})
+          </Button>) : null; })()}
         <Button variant="outline" size="sm" onClick={handleImportExcel} disabled={importing}
           className="gap-1 border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/10">
           <Upload className="h-3 w-3" /> {importing ? "Importazione..." : "Importa da server"}
@@ -417,7 +428,7 @@ export function AnagraficaCompletaMP() {
                   filtered.slice(0, 200).map(a => (
                     <tr key={a.id} className="border-b border-border/10 hover:bg-white/5">
                       <td className="p-3 font-mono text-xs text-muted-foreground">{a.codice || "—"}</td>
-                      <td className="p-3 font-medium">{a.ragione_sociale}</td>
+                      <td className="p-3 font-medium">{a.ragione_sociale}{(() => { const c = completezza(a as Ditta); return c < 60 ? <span className="ml-2 rounded px-1.5 py-0.5 text-[10px] bg-amber-500/15 text-amber-300" title="Mancano dati: indirizzo, P.IVA, contatti…">incompleta {c}%</span> : null; })()}</td>
                       <td className="p-3 text-muted-foreground text-xs">{a.indirizzo || "—"}</td>
                       <td className="p-3 text-muted-foreground">{a.citta || "—"}</td>
                       <td className="p-3 text-muted-foreground">{a.provincia || "—"}</td>
@@ -526,13 +537,26 @@ export function AnagraficaCompletaMP() {
               </Button>
             )}
             <Button variant="outline" onClick={() => { setShowForm(false); setEditId(null); }}>Annulla</Button>
-            <Button onClick={handleSave} className="bg-emerald-600 hover:bg-emerald-700">
-              {editId ? "Aggiorna" : "Registra"}
+            <Button onClick={() => void handleSave()} className="bg-emerald-600 hover:bg-emerald-700">
+              {editId ? "Aggiorna" : "Salva nuova ditta"}
             </Button>
           </DialogFooter>
+          {simili && simili.length > 0 && (
+            <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm space-y-2">
+              <p className="font-medium text-amber-200">Questa ditta c'è già in archivio ({simili.length === 1 ? "una scheda" : `${simili.length} schede`}): apri quella invece di crearne un doppione.</p>
+              {simili.map((x) => (
+                <div key={x.id} className="flex items-center justify-between gap-2">
+                  <span>{x.ragione_sociale} <span className="text-muted-foreground">· {[x.partita_iva || x.codice_fiscale, x.citta].filter(Boolean).join(" · ")} · completa {completezza(x)}%</span></span>
+                  <Button size="sm" variant="outline" onClick={() => { const a = (aziende || []).find((y) => y.id === x.id); if (a) { setSimili(null); openEdit(a); } }}>Apri questa</Button>
+                </div>
+              ))}
+              <Button size="sm" variant="ghost" className="text-amber-200" onClick={() => void handleSave(true)}>È un'altra ditta: salva comunque</Button>
+            </div>
+          )}
         </DialogContent>
       </Dialog>
 
+      {vediDoppioni && <DoppioniDitteDialog ditte={(aziende || []) as Ditta[]} onClose={() => setVediDoppioni(false)} onDone={() => { void queryClient.invalidateQueries({ queryKey: ["anagrafica-aziende-mp"] }); void refetch(); }} />}
       {detailId && (
         <AnagraficaDettaglioDialog
           clienteId={detailId.id}

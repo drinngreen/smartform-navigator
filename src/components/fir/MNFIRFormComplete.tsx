@@ -42,6 +42,7 @@ import { mapStoreToRentriFirPayload } from "@/lib/rentriFirPayloadFromStore";
 import { NuovaFatturaDialog, type Riga } from "@/components/fatturazione/NuovaFatturaDialog";
 import { PartenzaXfirPanel } from "@/components/rentri/PartenzaXfirPanel";
 import { RicercaConducenteTarga } from "@/components/fir/RicercaConducenteTarga";
+import { LuogoComuneFields } from "@/components/fir/LuogoComuneFields";
 import { scegliAutorizzazione } from "@/lib/autorizzazioneValida";
 import { OPERAZIONI_DESTINAZIONE, normalizzaCodiceOperazione } from "@/data/operazioniDestinazione";
 import { dataOggiLocale } from "@/lib/firFieldValues";
@@ -2045,12 +2046,16 @@ export function MNFIRFormComplete({ tenantId, mnContext, firFormId, draftData, i
             {/* Cantiere / luogo di produzione: fa parte dei dati del produttore */}
             <div className="rounded-xl border border-blue-500/30 bg-blue-500/5 p-3 space-y-3">
               <p className="text-[10px] font-mono uppercase tracking-wider text-blue-300">Cantiere / luogo di produzione (se diverso dall'unità locale)</p>
-              <Field label="Indirizzo cantiere (con eventuale ragione sociale)" value={d.cantiereIndirizzo} onChange={(v) => u("cantiereIndirizzo", v)} placeholder="es. Cantiere Rossi - Via Roma 5" />
-              <Row>
-                <Field label="Comune" value={d.cantiereComune} onChange={(v) => u("cantiereComune", v)} />
-                <Field label="Provincia" value={d.cantiereProvincia} onChange={(v) => u("cantiereProvincia", v)} placeholder="es. TO" />
-              </Row>
-              <Field label="CAP" value={d.cantiereCAP} onChange={(v) => u("cantiereCAP", v)} />
+              <LuogoComuneFields
+                produttoreCF={d.produttoreCF}
+                value={{ indirizzo: d.cantiereIndirizzo, comune: d.cantiereComune, provincia: d.cantiereProvincia, cap: d.cantiereCAP }}
+                onChange={(p) => {
+                  if (p.indirizzo !== undefined) u("cantiereIndirizzo", p.indirizzo);
+                  if (p.comune !== undefined) u("cantiereComune", p.comune);
+                  if (p.provincia !== undefined) u("cantiereProvincia", p.provincia);
+                  if (p.cap !== undefined) u("cantiereCAP", p.cap);
+                }}
+              />
               {d.produttoreLuogoProduzioneDiverso && (
                 <Field label="Luogo produzione (testo libero)" value={d.produttoreLuogoProduzioneDiverso} onChange={(v) => u("produttoreLuogoProduzioneDiverso", v)} />
               )}
@@ -2134,7 +2139,8 @@ export function MNFIRFormComplete({ tenantId, mnContext, firFormId, draftData, i
               onSelectTarga={(t) => {
                 u("targaAutomezzo", t.targa);
                 if (t.rimorchio) u("targaRimorchio", t.rimorchio);
-                if (t.conducente) {
+                // la targa non decide l'autista: il conducente abituale entra solo se non ce n'è già uno
+                if (t.conducente && !String(useMNFIRStore.getState().data.conducenteNomeCognome ?? "").trim()) {
                   u("conducenteNomeCognome", t.conducente);
                   u("trasportatoreNomeAutista", t.conducente);
                 }
@@ -2147,10 +2153,12 @@ export function MNFIRFormComplete({ tenantId, mnContext, firFormId, draftData, i
             />
 
             <RicercaConducenteTarga
-              onSelect={({ conducente, targa, rimorchio }) => {
-                if (conducente) {
-                  u("conducenteNomeCognome", conducente);
-                  u("trasportatoreNomeAutista", conducente);
+              onSelect={({ conducente, targa, rimorchio, conducenteAbituale }) => {
+                const gia = String(useMNFIRStore.getState().data.conducenteNomeCognome ?? "").trim();
+                const chi = conducente || (!gia ? conducenteAbituale : "");
+                if (chi) {
+                  u("conducenteNomeCognome", chi);
+                  u("trasportatoreNomeAutista", chi);
                 }
                 if (targa) u("targaAutomezzo", targa);
                 if (rimorchio) u("targaRimorchio", rimorchio);
@@ -2234,7 +2242,8 @@ export function MNFIRFormComplete({ tenantId, mnContext, firFormId, draftData, i
               onSelectTarga={(t) => {
                 u("targaAutomezzo", t.targa);
                 if (t.rimorchio) u("targaRimorchio", t.rimorchio);
-                if (t.conducente) {
+                // la targa non decide l'autista: il conducente abituale entra solo se non ce n'è già uno
+                if (t.conducente && !String(useMNFIRStore.getState().data.conducenteNomeCognome ?? "").trim()) {
                   u("conducenteNomeCognome", t.conducente);
                   u("trasportatoreNomeAutista", t.conducente);
                 }
@@ -2246,10 +2255,12 @@ export function MNFIRFormComplete({ tenantId, mnContext, firFormId, draftData, i
               }}
             />
             <RicercaConducenteTarga
-              onSelect={({ conducente, targa, rimorchio }) => {
-                if (conducente) {
-                  u("conducenteNomeCognome", conducente);
-                  u("trasportatoreNomeAutista", conducente);
+              onSelect={({ conducente, targa, rimorchio, conducenteAbituale }) => {
+                const gia = String(useMNFIRStore.getState().data.conducenteNomeCognome ?? "").trim();
+                const chi = conducente || (!gia ? conducenteAbituale : "");
+                if (chi) {
+                  u("conducenteNomeCognome", chi);
+                  u("trasportatoreNomeAutista", chi);
                 }
                 if (targa) u("targaAutomezzo", targa);
                 if (rimorchio) u("targaRimorchio", rimorchio);

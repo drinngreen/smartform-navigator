@@ -1074,7 +1074,7 @@ export function PresetAziendaSelector({
                 <option value="">-- Targa mezzo ({targheMostrate.length}) --</option>
                 {targheMostrate.map((t) => (
                   <option key={t.id} value={t.id}>
-                    {t.conducente_default ? `${t.conducente_default} · ${t.targa}` : t.targa}
+                    {t.targa}{t.conducente_default ? ` — di solito ${t.conducente_default}` : ""}
                     {t.tipo_mezzo ? ` (${t.tipo_mezzo})` : ""}
                   </option>
                 ))}

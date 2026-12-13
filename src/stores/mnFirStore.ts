@@ -33,7 +33,8 @@ export const mnInitialFIRData: FIRDataStore = {
   destinatarioCF: "",
   destinatarioEmail: "",
   destinatarioOperazione: "R",
-  destinatarioCodiceOperazione: "",
+  // 99% dei carichi va in R13 (messa in riserva): è il valore di partenza, R4/R5 si scelgono quando servono
+  destinatarioCodiceOperazione: "R13",
   destinatarioNumeroAut: "",
   destinatarioTipoAut: "",
   destinatarioDataAut: "",
@@ -47,7 +48,8 @@ export const mnInitialFIRData: FIRDataStore = {
   intermediarioCF: "",
   intermediarioNumeroAlbo: "",
   codiceEER: "",
-  statoFisico: "",
+  // quasi tutti i carichi sono solidi alla rinfusa (scatoloni solo per le batterie, fusti per i liquidi)
+  statoFisico: "2",
   descrizione: "",
   provenienza: "speciale",
   caratteristicheHP: [],
@@ -65,7 +67,7 @@ export const mnInitialFIRData: FIRDataStore = {
   adrClassePericolo: "",
   adrNumeroONU: "",
   adrNote: "",
-  aspettoEsteriore: "colli",
+  aspettoEsteriore: "rinfusa",
   numeroColli: "",
   conducenteNomeCognome: "",
   oraDataInizioTrasporto: "",
