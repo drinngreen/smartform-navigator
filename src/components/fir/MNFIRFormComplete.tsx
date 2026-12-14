@@ -2136,7 +2136,7 @@ export function MNFIRFormComplete({ tenantId, mnContext, firFormId, draftData, i
             />
           </Section>
 
-          <Section title="4. Trasportatore" alwaysOpen onClear={() => clearFields(["trasportatoreDenominazione","trasportatoreCF","trasportatoreNumeroAlbo","trasportatoreDataAlbo","trasportatoreSituatoIn","trasportatoreNomeAutista"])}>
+          <Section title="4. Trasportatore" alwaysOpen onClear={() => clearFields(["trasportatoreDenominazione","trasportatoreCF","trasportatoreNumeroAlbo","trasportatoreDataAlbo","trasportatoreSituatoIn"])}>
             <PresetAziendaSelector
               label="Preset Multyproget / Niyol"
               ruolo="TRASPORTATORE"
@@ -2165,18 +2165,6 @@ export function MNFIRFormComplete({ tenantId, mnContext, firFormId, draftData, i
               }}
             />
 
-            <RicercaConducenteTarga
-              onSelect={({ conducente, targa, rimorchio, conducenteAbituale }) => {
-                const gia = String(useMNFIRStore.getState().data.conducenteNomeCognome ?? "").trim();
-                const chi = conducente || (!gia ? conducenteAbituale : "");
-                if (chi) {
-                  u("conducenteNomeCognome", chi);
-                  u("trasportatoreNomeAutista", chi);
-                }
-                if (targa) u("targaAutomezzo", targa);
-                if (rimorchio) u("targaRimorchio", rimorchio);
-              }}
-            />
             <Field label="Denominazione" value={d.trasportatoreDenominazione} onChange={(v) => u("trasportatoreDenominazione", v)} />
             <Field label="Codice Fiscale / P.IVA" value={d.trasportatoreCF} onChange={(v) => u("trasportatoreCF", v)} />
             <Row>
@@ -2184,10 +2172,6 @@ export function MNFIRFormComplete({ tenantId, mnContext, firFormId, draftData, i
               <Field label="Data Iscrizione" value={d.trasportatoreDataAlbo} onChange={(v) => u("trasportatoreDataAlbo", v)} type="date" />
             </Row>
             <Field label="Situato in" value={d.trasportatoreSituatoIn} onChange={(v) => u("trasportatoreSituatoIn", v)} />
-            <Field label="Nome Autista" value={d.trasportatoreNomeAutista} onChange={(v) => {
-              u("trasportatoreNomeAutista", v);
-              u("conducenteNomeCognome", v);
-            }} />
           </Section>
 
           <Section title="6. Caratteristiche del Rifiuto" alwaysOpen onClear={() => clearFields(["codiceEER","descrizione","statoFisico","provenienza","quantita","quantitaLitri","aspettoEsteriore","numeroColli","verificatoPartenza","caratteristicheHP"])}>
@@ -2240,33 +2224,6 @@ export function MNFIRFormComplete({ tenantId, mnContext, firFormId, draftData, i
           </Section>
 
           <Section title="8-9. Conducente e Trasporto" alwaysOpen onClear={() => clearFields(["conducenteNomeCognome","oraDataInizioTrasporto","oraInizioTrasporto","targaAutomezzo","targaRimorchio","percorsoDiverso"])}>
-            <PresetAziendaSelector
-              label="Conducenti e mezzi del trasportatore"
-              ruolo="TRASPORTATORE"
-              onSelectAzienda={(a) => {
-                u("trasportatoreDenominazione", a.nome);
-                u("trasportatoreCF", a.piva || a.cf);
-                u("trasportatoreSituatoIn", a.indirizzo);
-              }}
-              onSelectAutorizzazione={(aut) => {
-                u("trasportatoreNumeroAlbo", aut.numero);
-                u("trasportatoreDataAlbo", aut.data);
-              }}
-              onSelectTarga={(t) => {
-                u("targaAutomezzo", t.targa);
-                if (t.rimorchio) u("targaRimorchio", t.rimorchio);
-                // la targa non decide l'autista: il conducente abituale entra solo se non ce n'è già uno
-                if (t.conducente && !String(useMNFIRStore.getState().data.conducenteNomeCognome ?? "").trim()) {
-                  u("conducenteNomeCognome", t.conducente);
-                  u("trasportatoreNomeAutista", t.conducente);
-                }
-              }}
-              onSelectConducente={(c) => {
-                const nomeCompleto = [c.cognome, c.nome].filter(Boolean).join(" ");
-                u("conducenteNomeCognome", nomeCompleto);
-                u("trasportatoreNomeAutista", nomeCompleto);
-              }}
-            />
             <RicercaConducenteTarga
               onSelect={({ conducente, targa, rimorchio, conducenteAbituale }) => {
                 const gia = String(useMNFIRStore.getState().data.conducenteNomeCognome ?? "").trim();
@@ -2348,11 +2305,6 @@ export function MNFIRFormComplete({ tenantId, mnContext, firFormId, draftData, i
             <Check label="Allegato intermodale" checked={d.allegatoIntermodale} onChange={(v) => u("allegatoIntermodale", v)} />
           </Section>
 
-          <Section title="11. Registro" onClear={() => clearFields(["registroSi","numeroRegistro","dataEmissione"])}>
-            <Check label="Registro cronologico SI" checked={d.registroSi} onChange={(v) => u("registroSi", v)} />
-            <Field label="N° Annotazione Registro" value={d.numeroRegistro} onChange={(v) => u("numeroRegistro", v)} />
-            <Field label="Data Emissione" value={d.dataEmissione} onChange={(v) => u("dataEmissione", v)} type="date" />
-          </Section>
 
           <Section title="12. Accettazione Destinatario" defaultOpen={Boolean(d.dataOraArrivo || d.dataFineTrasporto || d.oraFineTrasporto || d.pesoRicevuto)} onClear={() => clearFields(["dataOraArrivo","dataFineTrasporto","oraFineTrasporto","accettazione","quantitaAccettata","causaleRespingimento","motivazioneRespingimento","pesoRicevuto","dataRicezione","oraRicezione","inAttesaVerificaAnalitica"])}>
             <Row>
