@@ -17,3 +17,13 @@ describe("comuni per gli indirizzi dei formulari", () => {
   });
   it("lists the provinces once each", () => { const p = province(elenco); expect(p.length).toBeGreaterThan(100); expect(new Set(p.map((x) => x.sigla)).size).toBe(p.length); });
 });
+
+import { estraiVia, chiaveVia } from "@/lib/comuniCerca";
+describe("via per il CAP dei comuni con più CAP", () => {
+  it("trova via e civico anche con la ragione sociale davanti", () => {
+    expect(estraiVia("Cantiere Rossi - Via Roma 5")).toEqual({ via: "Via Roma", civico: "5" });
+    expect(estraiVia("VIA TOMBARELLO 1/C")).toEqual({ via: "VIA TOMBARELLO", civico: "1/C" });
+    expect(estraiVia("Ditta X Strada del Drosso 33 Torino")).toEqual({ via: "Strada del Drosso", civico: "33" });
+    expect(chiaveVia("C.so Francia")).toBe(chiaveVia("Corso Francia"));
+  });
+});

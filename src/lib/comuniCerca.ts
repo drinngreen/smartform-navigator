@@ -36,3 +36,23 @@ export function trovaComune(elenco: Comune[], nome: string, sigla = ""): Comune 
   const t = norm(nome); if (!t) return null; const p = sigla.trim().toUpperCase();
   return elenco.find((c) => norm(c.nome) === t && (!p || c.sigla === p)) ?? null;
 }
+
+/**
+ * Via e civico da un indirizzo scritto a mano, anche con la ragione sociale davanti
+ * («Cantiere Rossi - Via Roma 5» → via «Via Roma», civico «5»). Serve per i comuni con più CAP,
+ * dove il CAP dipende dalla via (richiesta ufficio 14/12/2026).
+ */
+const TIPI_VIA = "via|viale|v\\.le|corso|c\\.so|piazza|p\\.zza|p\\.za|piazzale|largo|vicolo|strada|str\\.|stradale|lungo\\w*|borgata|frazione|fraz\\.|localit[aà]|loc\\.|regione|reg\\.|contrada|c\\.da|traversa|salita|via\\s+privata";
+export function estraiVia(indirizzo: string): { via: string; civico: string } | null {
+  const s = String(indirizzo || "").replace(/\s+/g, " ").trim();
+  if (!s) return null;
+  const m = s.match(new RegExp(`(?:^|[\\s,;\\-–(])((?:${TIPI_VIA})\\s+[^,;()\\d]+)\\s*,?\\s*(\\d+[a-z]?(?:\\s*\\/\\s*\\w+)?)?(?=\\s|[,;()]|$)`, "i"));
+  if (!m) return null;
+  return { via: m[1].trim(), civico: (m[2] || "").replace(/\s+/g, "") };
+}
+/** Chiave di confronto per una via: minuscole, senza accenti né punteggiatura, abbreviazioni sciolte. */
+export function chiaveVia(via: string): string {
+  return norm(String(via || "")
+    .replace(/\bv\.le\b/gi, "viale").replace(/\bc\.so\b/gi, "corso").replace(/\bp\.?z{1,2}a\b/gi, "piazza")
+    .replace(/\bstr\.\s*/gi, "strada ").replace(/\bloc\.\s*/gi, "localita ").replace(/\bfraz\.\s*/gi, "frazione "));
+}

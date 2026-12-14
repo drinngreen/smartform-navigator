@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { History, MapPin } from "lucide-react";
 import { supabase } from "@/lib/supabaseClient";
-import { cercaComuni, comuni, province, trovaComune, type Comune } from "@/lib/comuniCerca";
+import { cercaComuni, chiaveVia, comuni, estraiVia, province, trovaComune, type Comune } from "@/lib/comuniCerca";
 
 /**
  * Indirizzo di partenza (cantiere / luogo di produzione) senza cercare nulla online:
@@ -45,6 +45,42 @@ export function LuogoComuneFields({ value, onChange, produttoreCF }: { value: Lu
   const trovati = useMemo(() => (aperto ? cercaComuni(elenco, value.comune, value.provincia) : []), [aperto, elenco, value.comune, value.provincia]);
   const scelto = useMemo(() => trovaComune(elenco, value.comune, value.provincia), [elenco, value.comune, value.provincia]);
   const usatiFiltrati = useMemo(() => { const q = value.indirizzo.trim().toLowerCase(); return (q.length >= 2 ? usati.filter((u) => `${u.indirizzo} ${u.comune}`.toLowerCase().includes(q)) : usati).slice(0, 8); }, [usati, value.indirizzo]);
+
+  // Comuni con più CAP (Torino, Milano, Bologna…): il CAP dipende dalla via. Lo cerchiamo
+  // 1) negli indirizzi già usati (formulari e anagrafica) con la stessa via e lo stesso comune,
+  // 2) altrimenti sulla mappa pubblica OpenStreetMap. Resta sempre modificabile dalla tendina.
+  const [capDaVia, setCapDaVia] = useState<{ cap: string; fonte: string } | null>(null);
+  useEffect(() => {
+    setCapDaVia(null);
+    if (!scelto || scelto.cap.length <= 1) return;
+    const v = estraiVia(value.indirizzo);
+    if (!v || v.via.length < 5) return;
+    const k = chiaveVia(v.via);
+    let off = false;
+    const t = setTimeout(async () => {
+      try {
+        const ammessi = new Set(scelto.cap);
+        const daStorico = usati.find((u) => u.cap && ammessi.has(u.cap) && u.comune.trim().toLowerCase() === scelto.nome.toLowerCase()
+          && chiaveVia(estraiVia(u.indirizzo)?.via || "") === k);
+        if (daStorico) { if (!off) setCapDaVia({ cap: daStorico.cap, fonte: "indirizzi già usati" }); return; }
+        const { data: ana } = await (supabase as any).from("anagrafica_aziende_mp").select("indirizzo,cap,citta").ilike("citta", scelto.nome).limit(500);
+        const daAnagrafica = ((ana || []) as { indirizzo: string | null; cap: string | null }[]).find((a) => a.cap && ammessi.has(a.cap)
+          && chiaveVia(estraiVia(a.indirizzo || "")?.via || "") === k);
+        if (daAnagrafica?.cap) { if (!off) setCapDaVia({ cap: daAnagrafica.cap, fonte: "anagrafica" }); return; }
+        const q = new URLSearchParams({ street: `${v.civico ? v.civico + " " : ""}${v.via}`, city: scelto.nome, country: "Italia", format: "jsonv2", addressdetails: "1", limit: "5" });
+        const r = await fetch(`https://nominatim.openstreetmap.org/search?${q}`, { headers: { "Accept-Language": "it" } });
+        const risultati = r.ok ? ((await r.json()) as { address?: { postcode?: string } }[]) : [];
+        const cap = risultati.map((x) => String(x.address?.postcode || "").trim()).find((c) => ammessi.has(c));
+        if (cap && !off) setCapDaVia({ cap, fonte: "mappa OpenStreetMap" });
+      } catch { /* senza rete o senza risultato: resta la scelta a mano */ }
+    }, 700);
+    return () => { off = true; clearTimeout(t); };
+  }, [scelto, value.indirizzo, usati]);
+  // Il CAP trovato dalla via si mette da solo solo se il campo è vuoto o non è un CAP di quel comune.
+  useEffect(() => {
+    if (capDaVia && scelto && (!value.cap || !scelto.cap.includes(value.cap))) onChange({ cap: capDaVia.cap });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [capDaVia]);
 
   const scegli = (c: Comune) => { onChange({ comune: c.nome, provincia: c.sigla, cap: c.cap.length === 1 ? c.cap[0]! : c.cap.includes(value.cap) ? value.cap : "" }); setAperto(false); };
 
@@ -96,6 +132,13 @@ export function LuogoComuneFields({ value, onChange, produttoreCF }: { value: Lu
             <option value="">— scegli il CAP di {scelto.nome} —</option>
             {scelto.cap.map((k) => <option key={k} value={k}>{k}</option>)}
           </select>
+        ) : null}
+        {scelto && scelto.cap.length > 1 ? (
+          <p className="mt-1 text-[10px] text-white/60">
+            {capDaVia
+              ? <>CAP {capDaVia.cap} trovato dalla via ({capDaVia.fonte}){value.cap && value.cap !== capDaVia.cap ? ` — hai scelto ${value.cap}` : ""}. Si può cambiare dalla tendina.</>
+              : <>{scelto.nome} ha più CAP: scrivi la via nell'indirizzo per trovarlo, oppure sceglilo dalla tendina.</>}
+          </p>
         ) : (
           <input className={inp} value={value.cap} onChange={(e) => onChange({ cap: e.target.value })} inputMode="numeric" maxLength={5} placeholder="si compila scegliendo il comune" />
         )}
