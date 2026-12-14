@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from "react";
+import { supabase } from "@/lib/supabaseClient";
 import { Search, Loader2, FileSpreadsheet, Printer, PackageCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -45,13 +46,18 @@ export function RentriFormulariPanel({ cliente }: { cliente: RentriCliente }) {
   const daRegistrare = useMemo(() => [...candidati.values()].filter((c) => c.idoneo && !statoReg.get(normFir(c.numero_fir))?.registrato), [candidati, statoReg]);
   const registra = async (lista: FirGiacenzaCandidato[]) => {
     if (!lista.length) return;
-        if (!window.confirm(`Registro ${lista.length} formulari (${fmtKg(lista.reduce((t, c) => t + c.kg_accettati, 0))} kg accettati). Confermi?`)) return;
+        if (isNiyol && !window.confirm(`Registro ${lista.length} formulari (${fmtKg(lista.reduce((t, c) => t + c.kg_accettati, 0))} kg accettati). Confermi?`)) return;
     setRegBusy(lista.length === 1 ? lista[0].numero_fir : "tutti");
     let ok = 0; const errori: string[] = [];
     for (const c0 of lista) {
       try {
-        const c = isNiyol ? c0 : await verificaCantierePrimaDiRegistrare(c0, (n) => dettaglioFormularioRentri(cliente, n));
-        await registraUno(c, statoReg.get(normFir(c.numero_fir))); ok++;
+        if (isNiyol) await registraUno(c0, statoReg.get(normFir(c0.numero_fir)));
+        else {
+          const { data, error } = await supabase.functions.invoke("rentri-fir-auto", { body: { scan: false, numero_fir: c0.numero_fir } });
+          if (error || !data?.success) throw new Error(data?.error || "Controllo automatico non riuscito");
+          if (data.risultati?.[0]?.stato !== "registrato") throw new Error(data.risultati?.[0]?.motivo || "Chiusura RENTRI non verificata");
+        }
+        ok++;
       }
       catch (e) { errori.push(`${c0.numero_fir}: ${e instanceof Error ? e.message : String(e)}`); }
     }

@@ -1,4 +1,6 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useMutation } from "@tanstack/react-query";
+import { supabase } from "@/lib/supabaseClient";
 import { useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Loader2 } from "lucide-react";
 import { toast } from "sonner";
@@ -16,7 +18,7 @@ import { verificaNuoviMovimenti } from "@/lib/giacenzeCascata";
 import { fetchMovimentiSuccessivi, saldiBase21Settembre } from "@/components/multynijol/dev/GiacenzeDocumentaliModule";
 
 /** Manual action shared by the two office editors; opening never writes. */
-export function ConfermaFormularioRegistro({ numeroFir, tenantId, cartaceo = false }: {
+function ConfermaManualeFormularioRegistro({ numeroFir, tenantId, cartaceo = false }: {
   numeroFir?: string | null;
   tenantId?: string;
   cartaceo?: boolean;
@@ -129,4 +131,31 @@ export function ConfermaFormularioRegistro({ numeroFir, tenantId, cartaceo = fal
       </DialogContent>
     </Dialog>
   </>;
+}
+/** Multy digital FIRs no longer require an operator confirmation. Paper stays manual. */
+function ConfermaAutomaticaFormulario({ numeroFir }: { numeroFir: string }) {
+  const queryClient = useQueryClient();
+  const { mutate, data, isPending, error } = useMutation({
+    mutationKey: ["conferma-automatica-fir", numeroFir],
+    mutationFn: async () => {
+      const { data, error } = await supabase.functions.invoke("rentri-fir-auto", { body: { scan: false, numero_fir: numeroFir } });
+      if (error || !data?.success) throw new Error(data?.error || "Controllo automatico RENTRI non riuscito");
+      return data.risultati?.[0];
+    },
+    onSuccess: async (r) => { if (r?.stato === "registrato") await Promise.all(
+      ["giacenze-movimenti-live", "vista-veloce-pesi-registro", "dev-registro-generale", "rentri-conferma-automatica-esiti"].map(key => queryClient.invalidateQueries({ queryKey: [key] }))
+    ); },
+  });
+  useEffect(() => { mutate(); }, [numeroFir, mutate]);
+  const finito = data?.stato === "registrato" || data?.stato === "escluso";
+  useEffect(() => { if (finito) return; const timer = window.setInterval(() => mutate(), 60_000); return () => window.clearInterval(timer); }, [finito, mutate]);
+  return <div role="status" className="rounded-md border p-3 text-sm space-y-2">
+    <p className="font-medium">{isPending ? "Controllo automatico RENTRI…" : data?.stato === "registrato" ? "Formulario confermato automaticamente" : "Conferma automatica alla chiusura RENTRI"}</p>
+    <p>{error ? error.message : data?.motivo || "Non serve la conferma dell’operatore. Si verificano firma del destinatario, kg accettati e luogo effettivo."}</p>
+    {!finito && <Button variant="outline" size="sm" disabled={isPending} onClick={() => mutate()}>Ricontrolla RENTRI</Button>}
+  </div>;
+}
+export function ConfermaFormularioRegistro(props: { numeroFir?: string | null; tenantId?: string; cartaceo?: boolean }) {
+  if (props.tenantId === MULTY_TENANT && props.numeroFir && !props.cartaceo) return <ConfermaAutomaticaFormulario numeroFir={props.numeroFir} />;
+  return <ConfermaManualeFormularioRegistro {...props} />;
 }

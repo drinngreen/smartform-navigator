@@ -79,6 +79,7 @@ export function DevRegistroGeneraleModule() {
 
   const { data: allRows, isLoading } = useQuery({
     queryKey: ["dev-registro-generale", "multi"],
+    refetchInterval: 60_000,
     queryFn: async () => {
       let all: any[] = [];
       let p = 0;
@@ -89,11 +90,12 @@ export function DevRegistroGeneraleModule() {
           .in("tenant_id", [MULTY_TENANT_ID, NIYOL_TENANT_ID])
           .order("data_movimento", { ascending: false })
           .order("numero_interno", { ascending: false })
-          .range(p * 1000, (p + 1) * 1000 - 1);
+          .order("id")
+          .range(p, p + 999);
         if (error) throw error;
         all = [...all, ...(data || [])];
-        if (!data || data.length < 1000) break;
-        p++;
+        if (!data || data.length === 0) break;
+        p += data.length;
       }
 
       // Regola: le cernite ANNULLATE (o di test) non devono MAI comparire nel registro generale.

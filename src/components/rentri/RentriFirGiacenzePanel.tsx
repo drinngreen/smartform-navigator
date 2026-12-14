@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { supabase } from "@/lib/supabaseClient";
 import { toast } from "sonner";
 import { Loader2, RefreshCw, PackageCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -56,15 +57,15 @@ export function RentriFirGiacenzePanel() {
   const daRegistrare = righe.filter((r) => r.idoneo && !stato.get(normFir(r.numero_fir))?.registrato);
 
   const registra = async (lista: FirGiacenzaCandidato[]) => {
-    if (!window.confirm(
-      `Registro ${lista.length} formulari (${fmtKg(lista.reduce((a, r) => a + r.kg_accettati, 0))} kg accettati). Confermi?`,
-    )) return;
     setBusy(lista.length === 1 ? lista[0].numero_fir : "tutti");
     let ok = 0; const errori: string[] = [];
     for (const r of lista) {
       try {
-        const c = await verificaCantierePrimaDiRegistrare(r, (n) => dettaglioFormularioRentri("multy", n, MULTY_CF, MULTY_IMPIANTO_UL));
-        await registraFirInGiacenze(c, stato.get(normFir(r.numero_fir))); ok++;
+        const { data, error } = await supabase.functions.invoke("rentri-fir-auto", { body: { scan: false, numero_fir: r.numero_fir } });
+        if (error || !data?.success) throw new Error(data?.error || "Controllo automatico non riuscito");
+        const esito = data.risultati?.[0];
+        if (esito?.stato !== "registrato") throw new Error(esito?.motivo || "Chiusura RENTRI non verificata");
+        ok++;
       }
       catch (e: any) { errori.push(`${r.numero_fir}: ${e.message}`); }
     }

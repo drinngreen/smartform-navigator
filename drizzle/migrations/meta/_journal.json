@@ -120,6 +120,20 @@
       "when": 1796994062043,
       "tag": "0016_collegamento_anagrafica_mp_rubrica",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1797267352371,
+      "tag": "0017_conferma_automatica_fir_chiusi_multy",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1797267871243,
+      "tag": "0018_firma_personale_destinatario_fir_chiuso",
+      "breakpoints": true
     }
   ]
 }

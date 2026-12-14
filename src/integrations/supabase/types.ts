@@ -6176,6 +6176,34 @@ export type Database = {
           },
         ]
       }
+      rentri_fir_auto_sync: {
+        Row: {
+          controllato_il: string | null
+          created_at: string
+          dettaglio: Json | null
+          motivo: string | null
+          numero_fir: string
+          stato: string
+        }
+        ComputedFields: never
+        Insert: {
+          controllato_il?: string | null
+          created_at?: string
+          dettaglio?: Json | null
+          motivo?: string | null
+          numero_fir: string
+          stato?: string
+        }
+        Update: {
+          controllato_il?: string | null
+          created_at?: string
+          dettaglio?: Json | null
+          motivo?: string | null
+          numero_fir?: string
+          stato?: string
+        }
+        Relationships: []
+      }
       rentri_firma_sessioni: {
         Row: {
           authorize_at: string | null
@@ -8014,6 +8042,10 @@ export type Database = {
       recalculate_magazzino_giacenza: {
         Args: { p_cer: string; p_impianto_id: string; p_tenant_id: string }
         Returns: undefined
+      }
+      registra_fir_chiuso_automatico: {
+        Args: { p_dettaglio: Json }
+        Returns: Json
       }
       release_fir_number: { Args: { p_fir_id: string }; Returns: undefined }
       reserve_fir_number: {

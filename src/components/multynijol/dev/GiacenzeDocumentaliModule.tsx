@@ -11,6 +11,7 @@ import { Label } from "@/components/ui/label";
 import giacenzeData from "@/data/giacenzeGiornaliere18Luglio.json";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/lib/supabaseClient";
+import { leggiPagineComplete } from "@/lib/leggiPagineComplete";
 
 const FIRST_DATE = "2026-07-18";
 const FINAL_DATE = "2026-09-21";
@@ -27,28 +28,26 @@ export const saldiBase21Settembre = () =>
 
 export async function fetchMovimentiSuccessivi(): Promise<MovimentoLive[]> {
   const out: MovimentoLive[] = [];
-  const { data: reg, error } = await (supabase as any)
+  const reg = await leggiPagineComplete<any>((da, a) => (supabase as any)
     .from("registro_generale")
-    .select("data_movimento,cer,quantita,peso_destino,segno,carico_scarico,numero_formulario")
+    .select("id,data_movimento,cer,quantita,peso_destino,segno,carico_scarico,numero_formulario")
     .eq("tenant_id", TENANT_MULTY)
     .eq("registro", "MULTY_IMPIANTO")
     .eq("stato_movimento", "effettivo")
     .eq("incide_giacenze", true)
-    .gt("data_movimento", FINAL_DATE);
-  if (error) throw error;
+    .gt("data_movimento", FINAL_DATE).order("id").range(da, a));
   for (const r of reg ?? []) {
     const kg = Number(r.quantita ?? 0);
     const cer = String(r.cer ?? "").replace(/\D/g, "") || String(r.cer ?? "");
     const isCarico = r.segno === "+" || String(r.carico_scarico ?? "").toLowerCase() === "carico";
     out.push({ data: String(r.data_movimento).slice(0, 10), cer, carico: isCarico ? kg : 0, scarico: isCarico ? 0 : kg, rif: r.numero_formulario ? `FIR ${r.numero_formulario}` : "Operazione di registro" });
   }
-  const { data: batches, error: e2 } = await (supabase as any)
+  const batches = await leggiPagineComplete<any>((da, a) => (supabase as any)
     .from("dragon_transform_batches")
     .select("id,execution_date,input_quantity,source:dragon_items!dragon_transform_batches_source_item_id_fkey(codice_cer),outputs:dragon_transform_batch_outputs(output_quantity,item:dragon_items(codice_cer))")
     .eq("company_id", TENANT_MULTY)
     .eq("status", "CONFERMATA")
-    .gt("execution_date", FINAL_DATE);
-  if (e2) throw e2;
+    .gt("execution_date", FINAL_DATE).order("id").range(da, a));
   for (const b of batches ?? []) {
     const data = String(b.execution_date).slice(0, 10);
     if (data <= FINAL_DATE) continue;
@@ -58,12 +57,11 @@ export async function fetchMovimentiSuccessivi(): Promise<MovimentoLive[]> {
     }
   }
   // Conferimenti dei privati: incidono sulle giacenze solo se datati dopo il 21/09 (carico sul CER).
-  const { data: conf, error: e3 } = await (supabase as any)
+  const conf = await leggiPagineComplete<any>((da, a) => (supabase as any)
     .from("privati_conferimenti_attivi" as any)
-    .select("data,cer,kg_pesati")
+    .select("id,data,cer,kg_pesati")
     .eq("tenant_id", TENANT_MULTY)
-    .gt("data", `${FINAL_DATE}T23:59:59.999`);
-  if (e3) throw e3;
+    .gt("data", `${FINAL_DATE}T23:59:59.999`).order("id").range(da, a));
   for (const c of conf ?? []) {
     const data = String(c.data).slice(0, 10);
     if (data <= FINAL_DATE) continue;
@@ -150,6 +148,7 @@ export function GiacenzeDocumentaliModule() {
   const { data: movimentiLive = [], isLoading: loadingLive } = useQuery({
     queryKey: ["giacenze-movimenti-live"],
     queryFn: fetchMovimentiSuccessivi,
+    refetchInterval: 60_000,
   });
 
   const giorni = useMemo(

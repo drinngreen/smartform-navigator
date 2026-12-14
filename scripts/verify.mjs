@@ -11,8 +11,8 @@ import { spawnSync } from "node:child_process";
 const withSmoke = process.argv.includes("--smoke");
 
 const steps = [
-  { name: "Typecheck TypeScript", cmd: "npx", args: ["tsc", "--noEmit"] },
-  { name: "Test di regressione", cmd: "npx", args: ["vitest", "run", "--reporter=basic"] },
+  { name: "Typecheck TypeScript", cmd: "node", args: ["scripts/verify-typecheck.mjs"] },
+  { name: "Test di regressione", cmd: "npx", args: ["vitest", "run", "--reporter=basic", "--maxWorkers=2"] },
 ];
 
 if (withSmoke) {

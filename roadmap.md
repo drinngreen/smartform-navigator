@@ -92,3 +92,10 @@
 - [x] Propagare il salvataggio alle tendine e al formulario aperto, senza riscrivere FIR inviati o storici
 - [x] Provare modifica e rilettura con un contatto temporaneo, poi eliminare ogni traccia della prova; 268 test e 5/5 rotte superati
 - [x] Rendere «Modifica» visibile accanto a ogni nominativo della rubrica e verificare l’apertura della scheda senza salvare dati
+
+## Conferma automatica FIR chiusi 14/12/2026
+- [x] Registrazione automatica FIR chiusi/firmati Multy, atomica e senza doppioni; 21/09 e cantieri esterni protetti
+- [x] Controllo orario autenticato attivo; 612 FIR riletti, 537 verificati nel registro (349 movimenti nuovi), 16 esclusi, 59 bloccati senza forzature
+- [x] Esiti e motivi visibili, browser con dati simulati; hash righe protette e base invariati, delta giacenze +71.087 kg; 296 regressioni e 5/5 rotte passate
+
+- [ ] Completare 59 FIR non registrabili: 57 scarichi peggiorerebbero saldi negativi, 1 ha date/CER contraddittori, 1 kg accettati non validi. Attende dati RENTRI corretti o carichi reali; nessuna rettifica artificiale consentita.

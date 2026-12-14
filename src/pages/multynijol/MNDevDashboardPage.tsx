@@ -1,3 +1,4 @@
+import { StatoConfermaAutomaticaRentri } from "@/components/rentri/StatoConfermaAutomaticaRentri";
 import { AllarmeGiacenzeNegative } from "@/components/multynijol/dev/AllarmeGiacenzeNegative";
 import { useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -89,6 +90,7 @@ export default function MNDevDashboardPage() {
 
   return (
     <MNAdminLayout title="🧪 Centro di Comando — Sviluppo" subtitle="Multyproget · Versione Operativa">
+      <StatoConfermaAutomaticaRentri />
       <AllarmeGiacenzeNegative />
 
       <Tabs value={tab} onValueChange={handleTabChange} orientation="vertical" className="flex flex-col lg:flex-row items-start gap-4">

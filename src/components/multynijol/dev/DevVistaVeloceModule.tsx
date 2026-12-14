@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { useSelezioneElenco } from "@/hooks/useSelezioneElenco";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/lib/supabaseClient";
+import { leggiPagineComplete } from "@/lib/leggiPagineComplete";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -82,23 +83,20 @@ export function DevVistaVeloceModule() {
   // Kg a destino già scritti nel registro (sola lettura) + formulari già presenti.
   const { data: pesiRegistro = { pesi: new Map<string, number>(), chiavi: new Set<string>() } } = useQuery({
     queryKey: ["vista-veloce-pesi-registro"],
+    refetchInterval: 60_000,
     queryFn: async () => {
       const m = new Map<string, number>();
       const chiavi = new Set<string>();
       for (const tid of [MULTY_TENANT_ID, NIYOL_TENANT_ID]) {
-        for (let from = 0; ; from += 1000) {
-          const { data, error } = await supabase.from("registro_generale")
-            .select("numero_formulario, peso_destino, quantita")
-            .eq("tenant_id", tid).not("numero_formulario", "is", null).range(from, from + 999);
-          if (error) throw error;
-          for (const r of data || []) {
-            const k = normFirPesi(r.numero_formulario);
-            if (!k) continue;
-            chiavi.add(k);
-            const n = Number(r.peso_destino ?? r.quantita);
-            if (n > 0 && !m.has(k)) m.set(k, n);
-          }
-          if (!data || data.length < 1000) break;
+        const data = await leggiPagineComplete<any>((da, a) => supabase.from("registro_generale")
+          .select("id,numero_formulario,peso_destino,quantita")
+          .eq("tenant_id", tid).not("numero_formulario", "is", null).order("id").range(da, a));
+        for (const r of data) {
+          const k = normFirPesi(r.numero_formulario);
+          if (!k) continue;
+          chiavi.add(k);
+          const n = Number(r.peso_destino ?? r.quantita);
+          if (n > 0 && !m.has(k)) m.set(k, n);
         }
       }
       return { pesi: m, chiavi };
