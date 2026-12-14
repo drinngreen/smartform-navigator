@@ -553,20 +553,21 @@ export function MNFIRFormComplete({ tenantId, mnContext, firFormId, draftData, i
   const u = store.updateField;
   const d = store.data;
 
-  // Data e ora di inizio trasporto proposte in automatico (richiesta ufficio 14/12/2026):
-  // in una bozza di oggi, se sono vuote, il programma mette data e ora attuali.
-  // Si possono sempre cambiare a mano; i formulari già inviati o di altri giorni non si toccano.
+  // Date sempre aggiornate (richiesta ufficio 14/12/2026): quando si apre un formulario
+  // nuovo o una bozza non ancora inviata, data di emissione e data/ora di inizio trasporto
+  // vuote o rimaste a un giorno passato diventano quelle di adesso. Si possono sempre
+  // cambiare a mano; i formulari già inviati o chiusi non si toccano mai.
   useEffect(() => {
-    // Formulario nuovo (stato ancora vuoto) o bozza: sì. Inviati/chiusi: mai.
     if (store.workflowStatus && store.workflowStatus !== "bozza") return;
     if (firFormId && loadedFirFormId !== firFormId) return;
     const dati = useMNFIRStore.getState().data;
     const oggi = dataOggiLocale();
-    if (dati.dataEmissione && dati.dataEmissione !== oggi) return;
-    if (!dati.oraDataInizioTrasporto) u("oraDataInizioTrasporto", oggi);
-    if (!dati.oraInizioTrasporto) u("oraInizioTrasporto", oraAdessoLocale());
+    if (!dati.dataEmissione || dati.dataEmissione < oggi) u("dataEmissione", oggi);
+    const dataPartenzaVecchia = !dati.oraDataInizioTrasporto || dati.oraDataInizioTrasporto < oggi;
+    if (dataPartenzaVecchia) u("oraDataInizioTrasporto", oggi);
+    if (dataPartenzaVecchia || !dati.oraInizioTrasporto) u("oraInizioTrasporto", oraAdessoLocale());
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [store.editingFirId, store.workflowStatus, firFormId, loadedFirFormId, d.dataEmissione, !d.oraDataInizioTrasporto && !d.oraInizioTrasporto]);
+  }, [store.editingFirId, store.workflowStatus, firFormId, loadedFirFormId, !d.oraDataInizioTrasporto && !d.oraInizioTrasporto]);
   /** true solo se il destinatario del formulario è il nostro stesso impianto. */
   const destinatarioSiamoNoi = (() => {
     const cf = String(d.destinatarioCF || "").replace(/[^A-Za-z0-9]/g, "").toUpperCase();
