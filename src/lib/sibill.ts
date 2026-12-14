@@ -22,7 +22,12 @@ async function buildCounterpart(f: any) {
   const cf = (f.cliente_codice_fiscale || "").toString().replace(/\s/g, "");
 
   let azienda: any = null;
-  if (piva || cf) {
+  // Prima la ditta collegata alla fattura (cliente_id), poi la ricerca per P.IVA/CF.
+  if (f.cliente_id) {
+    const { data } = await supabase.from("anagrafica_aziende_mp" as any).select("*").eq("id", f.cliente_id).maybeSingle();
+    azienda = data || null;
+  }
+  if (!azienda && (piva || cf)) {
     const { data } = await supabase
       .from("anagrafica_aziende_mp" as any)
       .select("*")
@@ -67,8 +72,9 @@ export async function inviaFatturaASibill(f: any, opts: { mock?: boolean } = {})
     reverse_charge: !!r.reverse_charge,
   }));
 
-  const xml = buildFatturaPAXml(f, rows);
   const counterpart = await buildCounterpart(f);
+  // Il codice destinatario SDI sta in anagrafica: senza questo l'XML partiva sempre con 0000000.
+  const xml = buildFatturaPAXml({ ...f, cliente_codice_destinatario: f.cliente_codice_destinatario || counterpart.destination_code || null }, rows);
 
   const { data, error } = await supabase.functions.invoke("sibill-integration", {
     body: { action: "send_invoice", fattura_id: f.id, tenant_id: f.tenant_id, xml, counterpart, mock: !!opts.mock },
