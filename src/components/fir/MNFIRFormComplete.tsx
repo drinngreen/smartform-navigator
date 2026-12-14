@@ -1649,14 +1649,10 @@ export function MNFIRFormComplete({ tenantId, mnContext, firFormId, draftData, i
     u("destinatarioNumeroAut", soggetto.autorizzazione || "");
     u("destinatarioTipoAut", soggetto.tipoAut || "");
     u("destinatarioDataAut", soggetto.dataAut || "");
-    if (soggetto.operazione) {
-      const isR = soggetto.operazione.startsWith("R");
-      u("destinatarioOperazione", isR ? "R" : "D");
-      u("destinatarioCodiceOperazione", soggetto.operazione);
-      store.updateMultipleFields({
-        destinatarioOperazione: isR ? "R" : "D",
-        destinatarioCodiceOperazione: soggetto.operazione,
-      });
+    // La destinazione resta R13 di default anche scegliendo il destinatario dalla rubrica:
+    // si cambia solo dalla tendina «Destinazione del rifiuto» (richiesta ufficio 14/12/2026).
+    if (!useMNFIRStore.getState().data.destinatarioCodiceOperazione) {
+      store.updateMultipleFields({ destinatarioOperazione: "R", destinatarioCodiceOperazione: "R13" });
     }
   };
 

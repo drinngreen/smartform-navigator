@@ -323,7 +323,11 @@ export const useMNFIRStore = create<MNFIRStore>()(
             destinatarioNumeroAut: str(formData.destinatario_n_aut_comunicazione) || dbData.destinatario_autorizzazione || "",
             destinatarioTipoAut: str(formData.destinatario_tipo),
             destinatarioOperazione: formData.destinatario_operazione_D ? "D" : "R",
-            destinatarioCodiceOperazione: str(formData.destinatario_operazione_D ?? formData.destinatario_operazione_R),
+            // Senza codice salvato (o con la sola lettera «R») la destinazione di default è R13.
+            destinatarioCodiceOperazione: (() => {
+              const c = str(formData.destinatario_operazione_D ?? formData.destinatario_operazione_R).trim();
+              return !c || c.toUpperCase() === "R" ? "R13" : c;
+            })(),
             provenienza: formData.provenienza_urbano ? "urbano" : "speciale",
             verificatoPartenza: bool(formData.peso_verificato_partenza),
             aspettoEsteriore: formData.aspetto_rinfusa ? "rinfusa" : "colli",
