@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { numeroFatturaVisuale } from "@/lib/numeroFattura";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/lib/supabaseClient";
 import {
@@ -199,7 +200,7 @@ export function FatturazioneModule({ tenantId }: Props) {
     if (filterTo && f.data_emissione > filterTo) return false;
     if (search) {
       const s = search.toLowerCase();
-      if (!(String(f.numero_completo).includes(s) || f.cliente_ragione_sociale?.toLowerCase().includes(s))) return false;
+      if (!((String(f.numero_completo).includes(s) || numeroFatturaVisuale(f).toLowerCase().includes(s)) || f.cliente_ragione_sociale?.toLowerCase().includes(s))) return false;
     }
     return true;
   }), [fatture, filterStato, filterFrom, filterTo, search]);
@@ -373,7 +374,7 @@ export function FatturazioneModule({ tenantId }: Props) {
                         <tr key={f.id} className={`border-b border-border/10 transition-colors ${STATO_ROW[stato]}`}>
                           <td className="px-4 py-3 font-mono font-semibold text-foreground">
                             <span className="inline-flex items-center gap-1.5">
-                              {f.numero_completo}
+                              {numeroFatturaVisuale(f)}
                               {(sib?.sync_status === "errore" || sib?.error_title) && (
                                 <span title={`Scartata da Sibill: ${sib?.error_title || ""} ${sib?.error_detail || ""}`.trim()}>
                                   <AlertTriangle className="h-4 w-4 text-red-400" />
@@ -409,8 +410,8 @@ export function FatturazioneModule({ tenantId }: Props) {
                               </button>
                               <button
                                 onClick={() => confirm(sibillMock
-                                  ? `MOCK: simulare l'invio della fattura ${f.numero_completo}? Nessun dato verrà inviato a Sibill.`
-                                  : `Inviare REALMENTE la fattura ${f.numero_completo} a Sibill?`) && sibillMut.mutate(f)}
+                                  ? `MOCK: simulare l'invio della fattura ${numeroFatturaVisuale(f)}? Nessun dato verrà inviato a Sibill.`
+                                  : `Inviare REALMENTE la fattura ${numeroFatturaVisuale(f)} a Sibill?`) && sibillMut.mutate(f)}
                                 disabled={sibillMut.isPending || sib?.sync_status === "sincronizzata" || sib?.sync_status === "incassata"}
                                 className="p-1.5 rounded-lg text-xs flex items-center gap-1 bg-indigo-500/20 text-indigo-300 hover:bg-indigo-500/30 disabled:opacity-40 disabled:cursor-not-allowed"
                                 title={sibillMock ? "Invio simulato (MOCK)" : "Invia a Sibill"}
@@ -423,14 +424,14 @@ export function FatturazioneModule({ tenantId }: Props) {
                                 <>
                                   <button
                                     onClick={() => canSendXml
-                                      ? (confirm(`Generare XML e bloccare fattura ${f.numero_completo}?`) && sendXmlMut.mutate(f))
+                                      ? (confirm(`Generare XML e bloccare fattura ${numeroFatturaVisuale(f)}?`) && sendXmlMut.mutate(f))
                                       : toast.warning("Attendere 24h dalla generazione")}
                                     className={`p-1.5 rounded-lg text-xs flex items-center gap-1 ${canSendXml ? "bg-blue-500/20 text-blue-300 hover:bg-blue-500/30" : "bg-muted/20 text-muted-foreground cursor-not-allowed"}`}
                                     title="Invia a Cassetto Fiscale (XML)"
                                   >
                                     <FileCode className="h-3.5 w-3.5" /> XML
                                   </button>
-                                  <button onClick={() => confirm(`Eliminare fattura ${f.numero_completo}?`) && delMut.mutate(f.id)}
+                                  <button onClick={() => confirm(`Eliminare fattura ${numeroFatturaVisuale(f)}?`) && delMut.mutate(f.id)}
                                     className="p-1.5 rounded-lg hover:bg-destructive/20 text-muted-foreground hover:text-destructive" title="Elimina">
                                     <Trash2 className="h-3.5 w-3.5" />
                                   </button>

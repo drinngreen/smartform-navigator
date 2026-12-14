@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { numeroFatturaVisuale } from "@/lib/numeroFattura";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/lib/supabaseClient";
 import { CheckCircle2, Clock, XCircle, Send, FileText, Search, Loader2 } from "lucide-react";
@@ -49,7 +50,7 @@ export function FattureEmesseEsitoPanel({ tenantId }: Props) {
       const syncMap = new Map(((sync || []) as any[]).map((s) => [s.fattura_id, s]));
 
       const docIds = ((sync || []) as any[]).map((s) => s.sibill_document_id).filter(Boolean);
-      const numeri = list.map((f) => f.numero_completo).filter(Boolean);
+      const numeri = list.flatMap((f) => [f.numero_completo, numeroFatturaVisuale(f)]).filter(Boolean);
       const { data: docs } = (docIds.length || numeri.length)
         ? await supabase.from("sibill_documents_cache" as any).select("*")
             .or([
@@ -62,7 +63,7 @@ export function FattureEmesseEsitoPanel({ tenantId }: Props) {
 
       return list.map((f) => {
         const s = syncMap.get(f.id);
-        const doc = (s?.sibill_document_id && byDocId.get(s.sibill_document_id)) || byNumber.get(f.numero_completo) || null;
+        const doc = (s?.sibill_document_id && byDocId.get(s.sibill_document_id)) || byNumber.get(numeroFatturaVisuale(f)) || byNumber.get(f.numero_completo) || null;
         return { f, s, doc };
       });
     },
@@ -139,7 +140,7 @@ export function FattureEmesseEsitoPanel({ tenantId }: Props) {
                 const Icon = e.icon;
                 return (
                   <tr key={r.f.id} className="border-t border-border/20 hover:bg-background/40">
-                    <td className="p-3 font-medium">{r.f.numero_completo || `${r.f.numero}/${r.f.anno}`}</td>
+                    <td className="p-3 font-medium">{numeroFatturaVisuale(r.f)}</td>
                     <td className="p-3">{r.f.cliente_ragione_sociale || "—"}</td>
                     <td className="p-3">{dataIt(r.f.data_emissione || r.f.created_at)}</td>
                     <td className="p-3 text-right">{eur(Number(r.f.imponibile ?? 0))}</td>

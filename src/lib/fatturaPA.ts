@@ -1,5 +1,6 @@
 // Real FatturaPA XML builder (FPR12) — minimal but SDI-valid structure.
 import { supabase } from "@/lib/supabaseClient";
+import { numeroFatturaVisuale } from "@/lib/numeroFattura";
 
 const CEDENTE = {
   denominazione: "MULTYPROGET S.R.L.",
@@ -123,7 +124,7 @@ export function buildFatturaPAXml(f: any, righe: FatturaRiga[]): string {
         <TipoDocumento>TD01</TipoDocumento>
         <Divisa>EUR</Divisa>
         <Data>${esc(f.data_emissione)}</Data>
-        <Numero>${esc(f.numero_completo)}</Numero>
+        <Numero>${esc(numeroFatturaVisuale(f))}</Numero>
         <ImportoTotaleDocumento>${num(totale, 2)}</ImportoTotaleDocumento>
         ${f.note ? `<Causale>${esc(String(f.note).slice(0, 200))}</Causale>` : ""}
       </DatiGeneraliDocumento>
@@ -160,7 +161,7 @@ export async function creaPrimaNotaDaFattura(f: any, tipo: "servizi" | "noleggio
   return creaScritturaDaFatturaVendita({
     tenant_id: f.tenant_id,
     fattura_id: f.id,
-    numero_fattura: f.numero_completo,
+    numero_fattura: numeroFatturaVisuale(f),
     cliente_nome: f.cliente_ragione_sociale,
     imponibile: Number(f.imponibile || 0),
     iva: Number(f.iva || 0),

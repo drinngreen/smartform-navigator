@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { numeroFatturaVisuale } from "@/lib/numeroFattura";
 import { supabase } from "@/lib/supabaseClient";
 import { X, Download, Loader2, Lock, Clock } from "lucide-react";
 import jsPDF from "jspdf";
@@ -37,7 +38,7 @@ export function FatturaViewerDialog({ fatturaId, onClose }: Props) {
     doc.setTextColor(0);
     y = 25;
     doc.setFontSize(20); doc.setFont("helvetica", "bold");
-    doc.text(`Fattura N° ${fattura.numero_completo}`, 10, y);
+    doc.text(`Fattura N° ${numeroFatturaVisuale(fattura)}`, 10, y);
     doc.setFontSize(10); doc.setFont("helvetica", "normal");
     y += 6;
     doc.text(`Data emissione: ${fattura.data_emissione}`, 10, y);
@@ -102,7 +103,7 @@ export function FatturaViewerDialog({ fatturaId, onClose }: Props) {
       doc.text(`Note: ${fattura.note}`, 10, y);
     }
 
-    doc.save(`Fattura_${fattura.numero_completo.replace("/", "_")}.pdf`);
+    doc.save(`Fattura_${numeroFatturaVisuale(fattura).replace("/", "_")}.pdf`);
     toast.success("PDF scaricato");
   };
 
@@ -122,7 +123,7 @@ export function FatturaViewerDialog({ fatturaId, onClose }: Props) {
               {data.fattura.stato === "inviata" ? <Lock className="h-4 w-4" /> : <Clock className="h-4 w-4" />}
               <div>
                 <strong>{data.fattura.stato === "inviata" ? "Fattura inviata al Cassetto Fiscale" : "Fattura di Cortesia (modificabile)"}</strong>
-                <div className="text-xs opacity-80">N° {data.fattura.numero_completo} · {data.fattura.data_emissione}</div>
+                <div className="text-xs opacity-80">N° {numeroFatturaVisuale(data.fattura)} · {data.fattura.data_emissione}</div>
               </div>
             </div>
 

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { progressivoDaNumeroSibill } from "@/lib/numeroFattura";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/lib/supabaseClient";
 import { X, Plus, Trash2, Save, AlertTriangle, Search, Loader2, UploadCloud } from "lucide-react";
@@ -50,9 +51,25 @@ export function NuovaFatturaDialog({ tenantId, onClose, onCreated, preselectedFi
   const [unitaLocale, setUnitaLocale] = useState("");
   const [dataEmissione, setDataEmissione] = useState(new Date().toISOString().slice(0, 10));
   const [note, setNote] = useState("");
+  // N. documento della serie /P (es. 1077/P): proposto come il successivo dell'ultimo su Sibill, modificabile.
+  const [numeroDoc, setNumeroDoc] = useState("");
   const [righe, setRighe] = useState<Riga[]>(preselectedRighe && preselectedRighe.length ? preselectedRighe : [emptyRiga()]);
   const [saving, setSaving] = useState(false);
   const [showFirPicker, setShowFirPicker] = useState(false);
+
+  const annoDoc = new Date(dataEmissione).getFullYear();
+  const { data: numeroProposto } = useQuery({
+    queryKey: ["fatture-prossimo-numero-p", tenantId, annoDoc],
+    queryFn: async () => {
+      const { data: nextDb } = await supabase.rpc("next_fattura_number", { p_tenant_id: tenantId, p_anno: annoDoc });
+      const { data: docs } = await supabase.from("sibill_documents_cache" as any)
+        .select("number,document_date").eq("direction", "ISSUED").ilike("number", "%/P")
+        .gte("document_date", `${annoDoc}-01-01`).lte("document_date", `${annoDoc}-12-31`).limit(5000);
+      const maxSibill = Math.max(0, ...((docs || []) as any[]).map((d) => progressivoDaNumeroSibill(d.number) ?? 0));
+      return Math.max(Number(nextDb) || 1, maxSibill + 1);
+    },
+  });
+  useEffect(() => { if (numeroProposto && !numeroDoc) setNumeroDoc(String(numeroProposto)); }, [numeroProposto]);
 
   const { data: clienti = [] } = useQuery({
     queryKey: ["fatture-clienti", tenantId, clienteSearch],
@@ -180,9 +197,18 @@ export function NuovaFatturaDialog({ tenantId, onClose, onCreated, preselectedFi
     }
 
     const anno = new Date(dataEmissione).getFullYear();
-    const { data: numRes, error: numErr } = await supabase.rpc("next_fattura_number", { p_tenant_id: tenantId, p_anno: anno });
-    if (numErr) throw numErr;
-    const numero = numRes as number;
+    let numero = Number(String(numeroDoc).replace(/\/.*$/, "").trim());
+    if (!Number.isInteger(numero) || numero <= 0) {
+      const { data: numRes, error: numErr } = await supabase.rpc("next_fattura_number", { p_tenant_id: tenantId, p_anno: anno });
+      if (numErr) throw numErr;
+      numero = Math.max(numRes as number, numeroProposto || 0);
+    }
+    const { data: esistente } = await supabase.from("fatture" as any).select("id")
+      .eq("tenant_id", tenantId).eq("anno", anno).eq("numero", numero).limit(1);
+    if ((esistente as any[] | null)?.length) {
+      toast.error(`Esiste già una fattura ${numero}/P del ${anno} nel programma`);
+      return null;
+    }
 
     const rc = righe.every(r => r.reverse_charge);
     const { data: fatt, error: fErr } = await supabase.from("fatture" as any).insert({
@@ -233,7 +259,7 @@ export function NuovaFatturaDialog({ tenantId, onClose, onCreated, preselectedFi
     try {
       const res = await doSalva(false);
       if (!res) return;
-      toast.success(`Fattura ${res.numero}/${res.anno} creata in Cortesia`);
+      toast.success(`Fattura ${res.numero}/P creata in Cortesia`);
       onCreated();
     } catch (e: any) {
       toast.error(e.message || "Errore salvataggio");
@@ -248,9 +274,9 @@ export function NuovaFatturaDialog({ tenantId, onClose, onCreated, preselectedFi
     try {
       res = await doSalva(true);
       if (!res) return;
-      toast.info(`Fattura ${res.numero}/${res.anno} creata, invio a Sibill in corso...`);
+      toast.info(`Fattura ${res.numero}/P creata, invio a Sibill in corso...`);
       await inviaFatturaASibill(res.fattura);
-      toast.success(`Fattura ${res.numero}/${res.anno} trasmessa a Sibill`);
+      toast.success(`Fattura ${res.numero}/P trasmessa a Sibill`);
       onCreated();
     } catch (e: any) {
       toast.error(e.message || "Errore invio a Sibill", { duration: 8000 });
@@ -320,7 +346,15 @@ export function NuovaFatturaDialog({ tenantId, onClose, onCreated, preselectedFi
           </section>
 
           {/* Data e note */}
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-3 gap-3">
+            <div>
+              <label className="text-xs font-mono uppercase tracking-wider text-muted-foreground">N. documento</label>
+              <div className="mt-1 flex items-center gap-1">
+                <input value={numeroDoc} onChange={e => setNumeroDoc(e.target.value.replace(/[^0-9]/g, ""))} inputMode="numeric"
+                  className="w-full px-3 py-2 rounded-xl bg-background/60 border border-border/30 text-sm font-mono" />
+                <span className="text-sm font-mono text-muted-foreground">/P</span>
+              </div>
+            </div>
             <div>
               <label className="text-xs font-mono uppercase tracking-wider text-muted-foreground">Data emissione</label>
               <input type="date" value={dataEmissione} onChange={e => setDataEmissione(e.target.value)}
