@@ -42,6 +42,7 @@ import { mapStoreToRentriFirPayload } from "@/lib/rentriFirPayloadFromStore";
 import { NuovaFatturaDialog, type Riga } from "@/components/fatturazione/NuovaFatturaDialog";
 import { PartenzaXfirPanel } from "@/components/rentri/PartenzaXfirPanel";
 import { RicercaConducenteTarga } from "@/components/fir/RicercaConducenteTarga";
+import { TargheTrasportatore } from "@/components/fir/TargheTrasportatore";
 import { LuogoComuneFields } from "@/components/fir/LuogoComuneFields";
 import { scegliAutorizzazione } from "@/lib/autorizzazioneValida";
 import { OPERAZIONI_DESTINAZIONE, normalizzaCodiceOperazione } from "@/data/operazioniDestinazione";
@@ -2236,6 +2237,13 @@ export function MNFIRFormComplete({ tenantId, mnContext, firFormId, draftData, i
                 if (targa) u("targaAutomezzo", targa);
                 if (rimorchio) u("targaRimorchio", rimorchio);
               }}
+            />
+            <TargheTrasportatore
+              trasportatoreCF={d.trasportatoreCF}
+              targa={d.targaAutomezzo}
+              rimorchio={d.targaRimorchio}
+              onTarga={(t) => u("targaAutomezzo", t)}
+              onRimorchio={(r) => u("targaRimorchio", r)}
             />
             <Field label="Conducente - Nome e Cognome" value={d.conducenteNomeCognome} onChange={(v) => {
               u("conducenteNomeCognome", v);
