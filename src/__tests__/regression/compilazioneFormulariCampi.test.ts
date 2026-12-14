@@ -3,7 +3,7 @@ import { mnInitialFIRData, useMNFIRStore } from "@/stores/mnFirStore";
 import { useFIRStore } from "@/stores/firStore";
 import { mapStoreToDatabaseFields } from "@/hooks/useFIRForms";
 import { mapStoreToRentriFirPayload } from "@/lib/rentriFirPayloadFromStore";
-import { dataOggiLocale, parseQuantitaFir } from "@/lib/firFieldValues";
+import { dataOggiLocale, oraAdessoLocale, parseQuantitaFir } from "@/lib/firFieldValues";
 
 const baseRentri = {
   ...mnInitialFIRData,
@@ -39,6 +39,8 @@ describe("Compilazione formulari: quantità e date", () => {
 
   it("usa il giorno italiano, non il giorno UTC precedente", () => {
     expect(dataOggiLocale(new Date("2026-11-23T23:30:00Z"))).toBe("2026-11-24");
+    expect(oraAdessoLocale(new Date("2026-12-14T09:05:00Z"))).toBe("10:05");
+    expect(oraAdessoLocale(new Date("2026-07-14T22:30:00Z"))).toBe("00:30");
   });
 
   it("conserva kg con virgola, litri e data/ora di arrivo nel salvataggio", () => {

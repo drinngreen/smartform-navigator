@@ -45,7 +45,7 @@ import { RicercaConducenteTarga } from "@/components/fir/RicercaConducenteTarga"
 import { LuogoComuneFields } from "@/components/fir/LuogoComuneFields";
 import { scegliAutorizzazione } from "@/lib/autorizzazioneValida";
 import { OPERAZIONI_DESTINAZIONE, normalizzaCodiceOperazione } from "@/data/operazioniDestinazione";
-import { dataOggiLocale } from "@/lib/firFieldValues";
+import { dataOggiLocale, oraAdessoLocale } from "@/lib/firFieldValues";
 
 // ── Neon color map per section ──────────────────────────────
 const SECTION_NEON: Record<string, { border: string; text: string; glow: string; bg: string }> = {
@@ -552,6 +552,20 @@ export function MNFIRFormComplete({ tenantId, mnContext, firFormId, draftData, i
 
   const u = store.updateField;
   const d = store.data;
+
+  // Data e ora di inizio trasporto proposte in automatico (richiesta ufficio 14/12/2026):
+  // in una bozza di oggi, se sono vuote, il programma mette data e ora attuali.
+  // Si possono sempre cambiare a mano; i formulari già inviati o di altri giorni non si toccano.
+  useEffect(() => {
+    if (store.workflowStatus !== "bozza") return;
+    if (firFormId && loadedFirFormId !== firFormId) return;
+    const dati = useMNFIRStore.getState().data;
+    const oggi = dataOggiLocale();
+    if (dati.dataEmissione && dati.dataEmissione !== oggi) return;
+    if (!dati.oraDataInizioTrasporto) u("oraDataInizioTrasporto", oggi);
+    if (!dati.oraInizioTrasporto) u("oraInizioTrasporto", oraAdessoLocale());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [store.editingFirId, store.workflowStatus, firFormId, loadedFirFormId, d.dataEmissione]);
   /** true solo se il destinatario del formulario è il nostro stesso impianto. */
   const destinatarioSiamoNoi = (() => {
     const cf = String(d.destinatarioCF || "").replace(/[^A-Za-z0-9]/g, "").toUpperCase();

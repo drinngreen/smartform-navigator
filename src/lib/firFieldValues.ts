@@ -13,6 +13,19 @@ export function dataOggiLocale(adesso = new Date()): string {
   return `${get("year")}-${get("month")}-${get("day")}`;
 }
 
+/** Ora civile italiana nel formato richiesto dai campi time (HH:MM). */
+export function oraAdessoLocale(adesso = new Date()): string {
+  const parts = new Intl.DateTimeFormat("it-IT", {
+    timeZone: "Europe/Rome",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(adesso);
+  const get = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((part) => part.type === type)?.value ?? "";
+  return `${get("hour")}:${get("minute")}`;
+}
+
 /**
  * Converte una quantità digitata in italiano senza troncarla (parseFloat)
  * né scambiarne il separatore delle migliaia. Vuoto = non indicato; un valore
