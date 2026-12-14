@@ -7735,6 +7735,15 @@ export type Database = {
         Returns: Json
       }
       bent_bridge_giacenze: { Args: { m: string }; Returns: Json }
+      bent_bridge_piu: {
+        Args: {
+          azione: string
+          chiave: string
+          operatore?: string
+          parametri?: Json
+        }
+        Returns: Json
+      }
       bent_bridge_scrivi: {
         Args: {
           azione: string
@@ -8015,6 +8024,16 @@ export type Database = {
         Args: { p_anno: number; p_progressivo: number }
         Returns: string
       }
+      salva_tipo_autorizzazione_da_fir: {
+        Args: {
+          p_cf: string
+          p_numero: string
+          p_ruolo: string
+          p_tenant: string
+          p_tipo: string
+        }
+        Returns: undefined
+      }
       simula_recalculate_magazzino_giacenza: {
         Args: { p_cer: string; p_impianto_id: string; p_tenant_id: string }
         Returns: {
@@ -8025,9 +8044,17 @@ export type Database = {
         }[]
       }
       system_health_check: { Args: Record<PropertyKey, never>; Returns: Json }
+      tipo_autorizzazione_ufficiale: {
+        Args: { p_testo: string }
+        Returns: string
+      }
       toggle_fir_suspension: {
         Args: { p_fir_number_id: string; p_suspend: boolean }
         Returns: undefined
+      }
+      unisci_anagrafiche_mp: {
+        Args: { drops: string[]; keep: string }
+        Returns: Json
       }
       update_impianto_password: {
         Args: { p_account_id: string; p_new_password: string }
