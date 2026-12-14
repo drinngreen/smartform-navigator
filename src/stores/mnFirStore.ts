@@ -3,7 +3,7 @@ import { createJSONStorage, persist } from 'zustand/middleware';
 import { FIRDataStore, FIR_FIELD_LABELS, DatabaseFIRData } from './firStore';
 import { safeLocalStorage } from '@/lib/safeStorage';
 import { statoFisicoCode as statoFisicoCodeFromList } from '@/data/statiFisici';
-import { dataOggiLocale } from '@/lib/firFieldValues';
+import { dataOggiLocale, oraAdessoLocale } from '@/lib/firFieldValues';
 
 // ALL fields start empty — NO Global Reco / Multyproget presets
 export const mnInitialFIRData: FIRDataStore = {
@@ -220,7 +220,8 @@ export const useMNFIRStore = create<MNFIRStore>()(
       resetForm: () => {
         if (get().pendingFromAgent) return;
         set({
-          data: { ...mnInitialFIRData, dataEmissione: dataOggiLocale() },
+          // Formulario nuovo: data emissione e data/ora di inizio trasporto = adesso (modificabili).
+          data: { ...mnInitialFIRData, dataEmissione: dataOggiLocale(), oraDataInizioTrasporto: dataOggiLocale(), oraInizioTrasporto: oraAdessoLocale() },
           editingFirId: null,
           workflowStatus: null,
           lastUpdatedBy: null,

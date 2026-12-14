@@ -557,7 +557,8 @@ export function MNFIRFormComplete({ tenantId, mnContext, firFormId, draftData, i
   // in una bozza di oggi, se sono vuote, il programma mette data e ora attuali.
   // Si possono sempre cambiare a mano; i formulari già inviati o di altri giorni non si toccano.
   useEffect(() => {
-    if (store.workflowStatus !== "bozza") return;
+    // Formulario nuovo (stato ancora vuoto) o bozza: sì. Inviati/chiusi: mai.
+    if (store.workflowStatus && store.workflowStatus !== "bozza") return;
     if (firFormId && loadedFirFormId !== firFormId) return;
     const dati = useMNFIRStore.getState().data;
     const oggi = dataOggiLocale();
@@ -565,7 +566,7 @@ export function MNFIRFormComplete({ tenantId, mnContext, firFormId, draftData, i
     if (!dati.oraDataInizioTrasporto) u("oraDataInizioTrasporto", oggi);
     if (!dati.oraInizioTrasporto) u("oraInizioTrasporto", oraAdessoLocale());
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [store.editingFirId, store.workflowStatus, firFormId, loadedFirFormId, d.dataEmissione]);
+  }, [store.editingFirId, store.workflowStatus, firFormId, loadedFirFormId, d.dataEmissione, !d.oraDataInizioTrasporto && !d.oraInizioTrasporto]);
   /** true solo se il destinatario del formulario è il nostro stesso impianto. */
   const destinatarioSiamoNoi = (() => {
     const cf = String(d.destinatarioCF || "").replace(/[^A-Za-z0-9]/g, "").toUpperCase();
@@ -1219,6 +1220,8 @@ export function MNFIRFormComplete({ tenantId, mnContext, firFormId, draftData, i
       data: {
         ...mnInitialFIRData,
         dataEmissione: dataOggiLocale(),
+        oraDataInizioTrasporto: dataOggiLocale(),
+        oraInizioTrasporto: oraAdessoLocale(),
         selectedFirNumber: current.data.selectedFirNumber,
         numeroFir: (current.data as any).numeroFir ?? (mnInitialFIRData as any).numeroFir,
       } as typeof current.data,
