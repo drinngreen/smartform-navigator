@@ -4,6 +4,7 @@ import { FIRDataStore, FIR_FIELD_LABELS, DatabaseFIRData } from './firStore';
 import { safeLocalStorage } from '@/lib/safeStorage';
 import { statoFisicoCode as statoFisicoCodeFromList } from '@/data/statiFisici';
 import { dataOggiLocale, oraAdessoLocale } from '@/lib/firFieldValues';
+import { FIR_PUNTO_6_PRESET } from '@/lib/firPunto6Preset';
 
 // ALL fields start empty — NO Global Reco / Multyproget presets
 export const mnInitialFIRData: FIRDataStore = {
@@ -49,7 +50,7 @@ export const mnInitialFIRData: FIRDataStore = {
   intermediarioNumeroAlbo: "",
   codiceEER: "",
   // quasi tutti i carichi sono solidi alla rinfusa (scatoloni solo per le batterie, fusti per i liquidi)
-  statoFisico: "2",
+  statoFisico: FIR_PUNTO_6_PRESET.statoFisico,
   descrizione: "",
   provenienza: "speciale",
   caratteristicheHP: [],
@@ -67,7 +68,7 @@ export const mnInitialFIRData: FIRDataStore = {
   adrClassePericolo: "",
   adrNumeroONU: "",
   adrNote: "",
-  aspettoEsteriore: "rinfusa",
+  aspettoEsteriore: FIR_PUNTO_6_PRESET.aspettoEsteriore,
   numeroColli: "",
   conducenteNomeCognome: "",
   oraDataInizioTrasporto: "",
@@ -286,7 +287,7 @@ export const useMNFIRStore = create<MNFIRStore>()(
             trasportatoreNomeAutista: str(formData.trasportatore_nome_autista) || dbData.trasportatore_conducente || "",
             codiceEER: dbData.codice_eer || "",
             descrizione: dbData.descrizione_rifiuto || "",
-            statoFisico: statoFisicoCode,
+            statoFisico: statoFisicoCode || (mappedWorkflow === "bozza" ? FIR_PUNTO_6_PRESET.statoFisico : ""),
             quantita: dbData.quantita?.toString() || "",
             quantitaLitri: str(formData.quantita_litri),
             unitaMisura: (dbData.unita_misura as "kg" | "l") || "kg",
@@ -331,7 +332,11 @@ export const useMNFIRStore = create<MNFIRStore>()(
             })(),
             provenienza: formData.provenienza_urbano ? "urbano" : "speciale",
             verificatoPartenza: bool(formData.peso_verificato_partenza),
-            aspettoEsteriore: formData.aspetto_rinfusa ? "rinfusa" : "colli",
+            aspettoEsteriore: formData.aspetto_rinfusa
+              ? "rinfusa"
+              : formData.aspetto_colli || formData.aspetto_rinfusa === false
+                ? "colli"
+                : mappedWorkflow === "bozza" ? FIR_PUNTO_6_PRESET.aspettoEsteriore : "colli",
             numeroColli: str(formData.numero_colli),
             trasportoADR: bool(formData.trasporto_adr_rid),
             adrClassePericolo: str(formData.classe_pericolo),

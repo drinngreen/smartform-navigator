@@ -3,6 +3,7 @@ import { createJSONStorage, persist } from 'zustand/middleware';
 import { safeLocalStorage } from '@/lib/safeStorage';
 import { statoFisicoCode as statoFisicoCodeFromList } from '@/data/statiFisici';
 import { dataOggiLocale } from '@/lib/firFieldValues';
+import { FIR_PUNTO_6_PRESET } from '@/lib/firPunto6Preset';
 
 // Tipi per lo store FIR - basato su FIRFormComplete.tsx FIRData interface
 export interface FIRDataStore {
@@ -219,7 +220,7 @@ export const initialFIRData: FIRDataStore = {
   intermediarioNumeroAlbo: "205.213",
   codiceEER: "",
   // quasi tutti i carichi sono solidi alla rinfusa (scatoloni solo per le batterie, fusti per i liquidi)
-  statoFisico: "2",
+  statoFisico: FIR_PUNTO_6_PRESET.statoFisico,
   descrizione: "",
   provenienza: "speciale",
   caratteristicheHP: [],
@@ -237,7 +238,7 @@ export const initialFIRData: FIRDataStore = {
   adrClassePericolo: "",
   adrNumeroONU: "",
   adrNote: "",
-  aspettoEsteriore: "rinfusa",
+  aspettoEsteriore: FIR_PUNTO_6_PRESET.aspettoEsteriore,
   numeroColli: "",
   conducenteNomeCognome: "",
   oraDataInizioTrasporto: "",
@@ -635,7 +636,12 @@ export const useFIRStore = create<FIRStore>()(
             trasportatoreNomeAutista: String(formData.trasportatore_nome_autista ?? dbData.trasportatore_conducente ?? ""),
             codiceEER: dbData.codice_eer || "",
             descrizione: dbData.descrizione_rifiuto || "",
-            statoFisico: statoFisicoCode,
+            statoFisico: statoFisicoCode || (mappedWorkflow === "bozza" ? FIR_PUNTO_6_PRESET.statoFisico : ""),
+            aspettoEsteriore: formData.aspetto_rinfusa
+              ? "rinfusa"
+              : formData.aspetto_colli || formData.aspetto_rinfusa === false
+                ? "colli"
+                : mappedWorkflow === "bozza" ? FIR_PUNTO_6_PRESET.aspettoEsteriore : initialFIRData.aspettoEsteriore,
             quantita: dbData.quantita?.toString() || "",
             quantitaLitri: String(formData.quantita_litri ?? ""),
             unitaMisura: (dbData.unita_misura as "kg" | "l") || "kg",

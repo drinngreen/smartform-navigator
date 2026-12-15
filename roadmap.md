@@ -99,3 +99,7 @@
 - [x] Riepilogo automatico visibile senza elenco rosso dei FIR; hash righe protette e base invariati, delta giacenze +71.087 kg; 296 regressioni e 5/5 rotte passate
 
 - [ ] Completare 60 FIR non registrabili: 58 scarichi peggiorerebbero saldi negativi, 1 ha date/CER contraddittori, 1 kg accettati non validi. Elenco Excel/PDF consegnato il 15/12; attende indicazioni dell'utente, dati RENTRI corretti o carichi reali; nessuna rettifica artificiale consentita.
+
+## Preset punto 6 FIR 15/12/2026
+- [x] Nuovi formulari con Solido e Alla rinfusa, entrambi modificabili a tendina anche nel modulo alternativo; scelte salvate e storici invariati
+- [x] Prova a schermo sull'app autisti senza salvataggi; 301 test e 5/5 rotte superati

@@ -10,7 +10,8 @@ import { GLOBAL_RECO, MULTYPROGET, NIYOL, type Soggetto } from "@/data/anagrafic
 import { FIRRentriActions } from "./FIRRentriActions";
 import { resolveFirQrDataUrl, buildPageDecorationsHtml } from "@/lib/firPrintDecorations";
 import { officialPrintFieldGeometry, formatPrintValue } from "@/lib/firPrintLayout";
-import { statoFisicoCode as statoFisicoCodeFromList, statoFisicoDbValue } from "@/data/statiFisici";
+import { STATI_FISICI_OPTIONS, statoFisicoCode as statoFisicoCodeFromList, statoFisicoDbValue } from "@/data/statiFisici";
+import { FIR_PUNTO_6_PRESET } from "@/lib/firPunto6Preset";
 
 import { useFormBridgeFields } from "@/hooks/useFormBridge";
 import type { RentriCliente } from "@/lib/rentriVpsApi";
@@ -168,6 +169,21 @@ function buildSoggettoUpdates(fields: TemplateField[], soggetto: Soggetto, targe
 function toStatoFisicoLabel(value: unknown): string | null {
   if (typeof value !== "string" || !value.trim()) return null;
   return statoFisicoDbValue(statoFisicoCodeFromList(value));
+}
+
+/** Preset del punto 6 nel modulo ministeriale: applicato solo alle nuove bozze. */
+export function buildPunto6PresetValues(fields: TemplateField[]): Record<string, string | boolean> {
+  const preset: Record<string, string | boolean> = {};
+  for (const field of fields) {
+    const normalized = normalizeFieldName(field.name);
+    if (normalized === "stato_fisico" && field.type !== "checkbox") {
+      preset[field.id] = FIR_PUNTO_6_PRESET.statoFisico;
+    }
+    if (normalized === "alla_rinfusa" && field.type === "checkbox") {
+      preset[field.id] = true;
+    }
+  }
+  return preset;
 }
 
 export interface FIRAlternativeDraftData {
@@ -497,6 +513,13 @@ export function buildDraftFieldValues(fields: TemplateField[], draft: FIRAlterna
     }
   });
 
+  if (!draft.status || draft.status === "bozza" || draft.status === "draft") {
+    const preset = buildPunto6PresetValues(fields);
+    for (const [fieldId, value] of Object.entries(preset)) {
+      if (!(fieldId in nextValues)) nextValues[fieldId] = value;
+    }
+  }
+
   return nextValues;
 }
 
@@ -804,6 +827,19 @@ export function FIRAlternativeForm({ presetNumeroFir, firFormId, assignedUserId,
         setLoading(false);
       });
   }, [presetNumeroFir, activeDraftNumero]);
+
+  useEffect(() => {
+    if (blankPrint || fields.length === 0) return;
+    if (draftData?.id || firFormId || activeDraftId || presetNumeroFir || activeDraftNumero) return;
+    const preset = buildPunto6PresetValues(fields);
+    setValues((prev) => {
+      const next = { ...prev };
+      for (const [fieldId, value] of Object.entries(preset)) {
+        if (!(fieldId in next)) next[fieldId] = value;
+      }
+      return next;
+    });
+  }, [fields, blankPrint, draftData?.id, firFormId, activeDraftId, presetNumeroFir, activeDraftNumero]);
 
   const hydratedDraftKeyRef = useRef<string | null>(null);
 
@@ -1169,6 +1205,13 @@ export function FIRAlternativeForm({ presetNumeroFir, firFormId, assignedUserId,
       if (um) updates.unita_misura = um;
       const statoFisicoLabel = toStatoFisicoLabel(statoFisico);
       if (statoFisicoLabel) updates.stato_fisico = statoFisicoLabel;
+      const aspettoField = fields.find((field) => normalizeFieldName(field.name) === "alla_rinfusa");
+      const aspettoValue = aspettoField ? values[aspettoField.id] : undefined;
+      if (aspettoValue !== undefined && aspettoValue !== "") {
+        const rinfusa = toCheckboxValue(aspettoValue);
+        (mergedFormData as Record<string, unknown>).aspetto_rinfusa = rinfusa;
+        (mergedFormData as Record<string, unknown>).aspetto_colli = !rinfusa;
+      }
       if (prodDen) updates.produttore_denominazione = prodDen;
       if (destDen) updates.destinatario_denominazione = destDen;
       if (trasDen) updates.trasportatore_denominazione = trasDen;
@@ -1349,6 +1392,32 @@ export function FIRAlternativeForm({ presetNumeroFir, firFormId, assignedUserId,
               };
 
               if (field.type === "checkbox") {
+                if (!printOnly && normalizeFieldName(field.name) === "alla_rinfusa") {
+                  const aspetto = values[field.id];
+                  return (
+                    <select
+                      key={field.id}
+                      aria-label="Aspetto esteriore"
+                      value={aspetto === undefined || aspetto === "" ? "" : toCheckboxValue(aspetto) ? "rinfusa" : "colli"}
+                      onChange={(e) => handleChange(field.id, e.target.value === "" ? "" : e.target.value === "rinfusa")}
+                      style={{
+                        ...style,
+                        background: "rgba(255, 255, 255, 0.94)",
+                        border: "1px solid rgba(56, 189, 248, 0.75)",
+                        borderRadius: "2px",
+                        color: "#0b2540",
+                        fontSize: "clamp(7px, 1.4vw, 10px)",
+                        fontFamily: "monospace",
+                        padding: "0 2px",
+                        outline: "none",
+                      }}
+                    >
+                      <option value="">--</option>
+                      <option value="rinfusa">Alla rinfusa</option>
+                      <option value="colli">Colli</option>
+                    </select>
+                  );
+                }
                 return (
                   <label
                     key={field.id}
@@ -1363,6 +1432,36 @@ export function FIRAlternativeForm({ presetNumeroFir, firFormId, assignedUserId,
                       style={{ background: "transparent" }}
                     />
                   </label>
+                );
+              }
+
+              if (!printOnly && normalizeFieldName(field.name) === "stato_fisico") {
+                const statoFisico = String(values[field.id] ?? "");
+                const hasCurrentOption = STATI_FISICI_OPTIONS.some((option) => option.value === statoFisico);
+                return (
+                  <select
+                    key={field.id}
+                    aria-label="Stato fisico"
+                    value={statoFisico}
+                    onChange={(e) => handleChange(field.id, e.target.value)}
+                    style={{
+                      ...style,
+                      background: "rgba(255, 255, 255, 0.94)",
+                      border: "1px solid rgba(56, 189, 248, 0.75)",
+                      borderRadius: "2px",
+                      color: "#0b2540",
+                      fontSize: "clamp(7px, 1.4vw, 10px)",
+                      fontFamily: "monospace",
+                      padding: "0 2px",
+                      outline: "none",
+                    }}
+                  >
+                    <option value="">--</option>
+                    {STATI_FISICI_OPTIONS.map((option) => (
+                      <option key={option.value} value={option.value}>{option.label}</option>
+                    ))}
+                    {statoFisico && !hasCurrentOption && <option value={statoFisico}>{statoFisico}</option>}
+                  </select>
                 );
               }
 
