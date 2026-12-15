@@ -96,6 +96,6 @@
 ## Conferma automatica FIR chiusi 14/12/2026
 - [x] Registrazione automatica FIR chiusi/firmati Multy, atomica e senza doppioni; 21/09 e cantieri esterni protetti
 - [x] Controllo orario autenticato attivo; 612 FIR riletti, 537 verificati nel registro (349 movimenti nuovi), 16 esclusi, 59 bloccati senza forzature
-- [x] Esiti e motivi visibili, browser con dati simulati; hash righe protette e base invariati, delta giacenze +71.087 kg; 296 regressioni e 5/5 rotte passate
+- [x] Riepilogo automatico visibile senza elenco rosso dei FIR; hash righe protette e base invariati, delta giacenze +71.087 kg; 296 regressioni e 5/5 rotte passate
 
-- [ ] Completare 59 FIR non registrabili: 57 scarichi peggiorerebbero saldi negativi, 1 ha date/CER contraddittori, 1 kg accettati non validi. Attende dati RENTRI corretti o carichi reali; nessuna rettifica artificiale consentita.
+- [ ] Completare 60 FIR non registrabili: 58 scarichi peggiorerebbero saldi negativi, 1 ha date/CER contraddittori, 1 kg accettati non validi. Elenco Excel/PDF consegnato il 15/12; attende indicazioni dell'utente, dati RENTRI corretti o carichi reali; nessuna rettifica artificiale consentita.
