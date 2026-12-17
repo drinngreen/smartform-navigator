@@ -1,3 +1,4 @@
+import { useFormulariInTempoReale } from "@/hooks/useFormulariInTempoReale";
 import { useCallback, useEffect, useState } from "react";
 import { supabase } from "@/lib/supabaseClient";
 import { toast } from "sonner";
@@ -29,8 +30,9 @@ export function RentriRetryQueue({ societaId }: RentriRetryQueueProps) {
   const [sending, setSending] = useState(false);
   /** Il reinvio parte solo con una conferma esplicita dell'operatore. */
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (silenzioso?: unknown) => {
+    const muto = silenzioso === true;
+    if (!muto) setLoading(true);
     try {
       const { data, error } = await supabase
         .from("fir_forms")
@@ -53,7 +55,7 @@ export function RentriRetryQueue({ societaId }: RentriRetryQueueProps) {
       );
     } catch (e: any) {
       console.warn("[RENTRI] coda reinvio non caricata:", e?.message);
-      setRows([]);
+      if (!muto) setRows([]);
     } finally {
       setLoading(false);
     }
@@ -62,6 +64,9 @@ export function RentriRetryQueue({ societaId }: RentriRetryQueueProps) {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // Stessa coda su tutti i PC; ferma durante un reinvio.
+  useFormulariInTempoReale(() => { if (!sending) void load(true); });
 
   const retryOne = async (row: PendingFir): Promise<boolean> => {
     const payload = { ...(row.form_data ?? {}), numero_fir: row.numero_fir };

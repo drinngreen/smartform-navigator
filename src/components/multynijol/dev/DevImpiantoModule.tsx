@@ -294,7 +294,9 @@ function ImpiantoFormulari() {
       .channel("dev-impianto-fir-forms")
       .on("postgres_changes", { event: "*", schema: "public", table: "fir_forms" }, () => { void handleFormSaved(); })
       .subscribe();
-    return () => { supabase.removeChannel(channel); };
+    // Rilettura al minuto: copre un collegamento in tempo reale caduto.
+    const ogniMinuto = setInterval(() => { void handleFormSaved(); }, 60_000);
+    return () => { clearInterval(ogniMinuto); supabase.removeChannel(channel); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [viewDialog.form?.id]);
 

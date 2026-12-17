@@ -105,5 +105,5 @@
 - [x] Prova a schermo sull'app autisti senza salvataggi; 301 test e 5/5 rotte superati
 
 ## Stesso elenco formulari su tutti i PC (17/12/2026)
-- [x] Vista veloce: elenco aggiornato subito a ogni salvataggio da altri PC e comunque ogni minuto; stato RENTRI riletto da solo ogni 5 minuti
+- [x] Tutti gli elenchi formulari d'ufficio (Vista veloce, Impianto, Gestione FIR, Bozze, Cartacei, Coda reinvio, Centro App, Logistica) aggiornati subito e ogni minuto; stato RENTRI riletto ogni 5 minuti
 - [ ] Decisione utente: dicitura «Registrato sul RENTRI – partenza da firmare» al posto di «Bozza» per i formulari già registrati

@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
+import { useFormulariInTempoReale } from "@/hooks/useFormulariInTempoReale";
 import { useSelezioneElenco } from "@/hooks/useSelezioneElenco";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/lib/supabaseClient";
@@ -138,22 +139,8 @@ export function DevVistaVeloceModule() {
     },
   });
 
-  // Ogni salvataggio fatto da un altro PC aggiorna subito l'elenco (oltre alla
-  // rilettura al minuto, che copre un collegamento caduto).
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const channel = supabase
-      .channel(`vista-veloce-formulari-${Math.random().toString(36).slice(2)}`)
-      .on("postgres_changes", { event: "*", schema: "public", table: "fir_forms" }, () => {
-        if (timer) clearTimeout(timer);
-        timer = setTimeout(() => { void qc.invalidateQueries({ queryKey: ["vista-veloce-formulari"] }); }, 1500);
-      })
-      .subscribe();
-    return () => {
-      if (timer) clearTimeout(timer);
-      void supabase.removeChannel(channel);
-    };
-  }, [qc]);
+  // Ogni salvataggio fatto da un altro PC aggiorna subito l'elenco.
+  useFormulariInTempoReale(() => { void qc.invalidateQueries({ queryKey: ["vista-veloce-formulari"] }); });
 
   const righe = useMemo(() => {
     const q = search.trim().toLowerCase();

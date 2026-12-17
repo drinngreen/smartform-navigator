@@ -30,3 +30,5 @@
 - Stock and registration-status readers use uniquely ordered pages until an empty response and advance by actual row count; they refresh at one-minute intervals. Why: automatic FIR additions must not truncate quantities or leave visible confirmation status stale.
 
 - verify.mjs consumes the fresh platform build result, falling back to oj typecheck only when absent or stale, and caps Vitest at two workers. Why: this environment requires its supported compiler and bounded memory usage.
+
+- Office FIR lists stay identical across PCs through useFormulariInTempoReale (debounced fir_forms realtime plus a one-minute reread); refreshes are silent and pause while a form is being edited. Why: several offices work at once and a stale list made sent FIRs look like drafts.

@@ -99,6 +99,7 @@ function DevFirWorkspaceInner({ currentSectionLabel }: { currentSectionLabel?: s
 
   const { data: drafts = [], isLoading } = useQuery({
     queryKey: ["dev-multy-fir-workspace-drafts", MULTY_TENANT_ID],
+    refetchInterval: 60_000,
     queryFn: async () => {
       const { data, error } = await supabase
         .from("fir_forms")

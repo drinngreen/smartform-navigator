@@ -1,3 +1,4 @@
+import { useFormulariInTempoReale } from "@/hooks/useFormulariInTempoReale";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams, Navigate } from "react-router-dom";
 import { MNAdminLayout } from "@/components/multynijol/MNAdminLayout";
@@ -102,8 +103,9 @@ export default function MNCentroAppFirPage() {
   const [editBusy, setEditBusy] = useState(false);
 
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (silenzioso?: unknown) => {
+    const muto = silenzioso === true;
+    if (!muto) setLoading(true);
     try {
       const [usersRes, draftsRes, poolRes] = await Promise.all([
         supabase.functions.invoke("admin-user-manage", { body: { action: "list_users" } }),
@@ -147,13 +149,16 @@ export default function MNCentroAppFirPage() {
       setDrafts((draftsRes.data as DraftRow[]) ?? []);
       setPoolFree(poolRes.count ?? 0);
     } catch (e: any) {
-      toast.error("Errore caricamento: " + (e.message || ""));
+      if (!muto) toast.error("Errore caricamento: " + (e.message || ""));
     } finally {
       setLoading(false);
     }
   }, [cfg.tenantId, cfg.mnContext, company]);
 
   useEffect(() => { if (isValid) load(); }, [load, isValid]);
+
+  // Stesso elenco su tutti i PC collegati.
+  useFormulariInTempoReale(() => { void load(true); }, isValid);
 
   const draftsByUser = useMemo(() => {
     const map: Record<string, DraftRow[]> = {};

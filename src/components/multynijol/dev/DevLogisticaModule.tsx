@@ -16,6 +16,7 @@ export function DevLogisticaModule() {
   // Search FIR by targa
   const { data: firResults, isLoading } = useQuery({
     queryKey: ["dev-fir-targa", searchTrigger],
+    refetchInterval: 60_000,
     queryFn: async () => {
       if (!searchTrigger) return [];
       const { data, error } = await supabase
@@ -34,6 +35,7 @@ export function DevLogisticaModule() {
   // Closed FIRs for invoicing
   const { data: closedFirs } = useQuery({
     queryKey: ["dev-fir-closed", MULTY_TENANT_ID],
+    refetchInterval: 60_000,
     queryFn: async () => {
       const { data, error } = await supabase
         .from("fir_forms")

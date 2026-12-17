@@ -1,3 +1,4 @@
+import { useFormulariInTempoReale } from "@/hooks/useFormulariInTempoReale";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabaseClient";
 import { toast } from "sonner";
@@ -69,8 +70,9 @@ export function RentriFirCartaceiPanel({ tenantId, compact, showConferma = true,
   const [peso, setPeso] = useState("");
   const [confermando, setConfermando] = useState(false);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (silenzioso?: unknown) => {
+    const muto = silenzioso === true;
+    if (!muto) setLoading(true);
     try {
       const forms = await caricaFirCartacei(tenantId);
       setRows(forms);
@@ -90,7 +92,7 @@ export function RentriFirCartaceiPanel({ tenantId, compact, showConferma = true,
       });
       setMovimenti(map);
     } catch (e: any) {
-      toast.error("Errore caricamento formulari cartacei: " + (e?.message ?? "sconosciuto"));
+      if (!muto) toast.error("Errore caricamento formulari cartacei: " + (e?.message ?? "sconosciuto"));
     } finally {
       setLoading(false);
     }
@@ -99,6 +101,9 @@ export function RentriFirCartaceiPanel({ tenantId, compact, showConferma = true,
   useEffect(() => {
     void load();
   }, [load]);
+
+  // Stesso elenco su tutti i PC; fermo durante una conferma.
+  useFormulariInTempoReale(() => { if (!confermando) void load(true); });
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase().replace(/\s+/g, "");

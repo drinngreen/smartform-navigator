@@ -1,3 +1,4 @@
+import { useFormulariInTempoReale } from "@/hooks/useFormulariInTempoReale";
 import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabaseClient";
 import { toast } from "sonner";
@@ -58,8 +59,9 @@ export function RentriBozzePanel({ cliente, societaId, tenantId, mnContext, onPo
   const [editing, setEditing] = useState<Draft | null>(null);
   const [search, setSearch] = useState("");
 
-  const load = async () => {
-    setLoading(true);
+  const load = async (silenzioso?: unknown) => {
+    const muto = silenzioso === true;
+    if (!muto) setLoading(true);
     try {
       const [{ data: forms }, { data: poolRows }, { data: profs }] = await Promise.all([
         supabase
@@ -91,7 +93,7 @@ export function RentriBozzePanel({ cliente, societaId, tenantId, mnContext, onPo
       }
       setNomeByUid(map);
     } catch (e: any) {
-      toast.error("Errore caricamento bozze: " + (e?.message || ""));
+      if (!muto) toast.error("Errore caricamento bozze: " + (e?.message || ""));
     } finally {
       setLoading(false);
     }
@@ -101,6 +103,9 @@ export function RentriBozzePanel({ cliente, societaId, tenantId, mnContext, onPo
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tenantId, societaId]);
+
+  // Stesso elenco su tutti i PC; fermo mentre si lavora su una bozza.
+  useFormulariInTempoReale(() => { if (!editing && !busyId) void load(true); });
 
   /** Numeri selezionabili: liberi + già assegnati a dipendenti/ufficio */
   const opzioniNumeri = useMemo(() => {
