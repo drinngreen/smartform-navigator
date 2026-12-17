@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { Loader2, RefreshCw, PenLine, Search, PackageMinus } from "lucide-react";
 import {
-  elencoFormulariRentri,
   dettaglioFormularioRentri,
   accettaFirInArrivoDestinatario,
   rentriConfigKey,
@@ -24,6 +23,14 @@ import {
   MULTY_CF,
 } from "@/lib/firProduttoreGiacenza";
 import { applicaChiusuraDestinatario } from "@/lib/chiusuraDestinatarioGiacenza";
+import { leggiTutteLePagineFormulari } from "@/lib/rentriFirIntermediario";
+import { righeLocaliMancanti, type FormularioSalvato } from "@/lib/firDaFirmareLocali";
+
+const NIYOL_TENANT_ID = "819c783e-78dd-4080-8265-802e75b0d813";
+const TENANT_SOCIETA: Record<string, "multy" | "niyol"> = {
+  "77ec9a3d-602e-438f-97bf-1c69abd8f691": "multy",
+  [NIYOL_TENANT_ID]: "niyol",
+};
 
 
 /** Impianti di destino per cliente: solo dove esiste un impianto autorizzato a ricevere. */
@@ -72,6 +79,8 @@ interface FirRow {
   ruolo: string;
   societaFirma: "multy" | "niyol" | null;
   accettato: boolean;
+  /** Riga presa dal programma (registrata sul RENTRI) ma non riletta ora dal RENTRI. */
+  locale?: boolean;
   raw: Record<string, unknown>;
 }
 
@@ -161,8 +170,9 @@ export function RentriFirDaFirmarePanel({ cliente }: { cliente: RentriCliente })
   const [filtro, setFiltro] = useState<"da_firmare" | "tutti">("tutti");
   const [ruoloSel, setRuoloSel] = useState<"tutti" | "produttore" | "trasportatore" | "destinatario">("tutti");
   const [q, setQ] = useState("");
-  const [dataDa, setDataDa] = useState(() => `${new Date().getFullYear()}-01-01`);
-  const [dataA, setDataA] = useState(() => oggiIso());
+  // Periodo letto dal RENTRI: breve all'apertura (poche chiamate), 30 giorni solo su scelta.
+  const [giorni, setGiorni] = useState<7 | 30>(7);
+  const [avvisoRentri, setAvvisoRentri] = useState<string | null>(null);
   const [detail, setDetail] = useState<{ numero: string; data: unknown } | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [scaricando, setScaricando] = useState<string | null>(null);
@@ -182,19 +192,24 @@ export function RentriFirDaFirmarePanel({ cliente }: { cliente: RentriCliente })
     // avere Multyproget come produttore e deve comunque risultare visibile.
     const perNumero = new Map<string, FirRow>();
     const errori: string[] = [];
+    const al = oggiIso();
+    const dal = new Date(Date.now() - (giorni - 1) * 86400000).toISOString().slice(0, 10);
     for (const s of SOCIETA) {
       const cf = RENTRI_CF_SOGGETTO[s.key] ?? "";
       const ul = RENTRI_UNITA_LOCALI[s.key] ?? "";
       try {
-        const res = await elencoFormulariRentri(s.key as RentriCliente, cf, ul);
-        if (!res.success) throw new Error(res.error || "Errore RENTRI");
-        const raw = res.data as any;
-        const list = Array.isArray(raw) ? raw : raw?.formulari ?? raw?.items ?? raw?.content ?? [];
-        for (const d of Array.isArray(list) ? list : []) {
+        // Lettura a finestre di date: una sola chiamata restituisce al massimo una pagina
+        // e i formulari più recenti restavano fuori dall'elenco.
+        const { response: res, items } = await leggiTutteLePagineFormulari(
+          s.key as RentriCliente,
+          `/formulari/v1.0?identificativo_soggetto=${cf}&num_iscr_sito=${ul}`,
+          dal,
+          al,
+        );
+        if (!res?.success) throw new Error(res?.userMessage || res?.error || "Errore RENTRI");
+        for (const d of items) {
           const row = mapRow(d, s.key, s.label);
           if (!row.numero_fir) continue;
-          const data = dataFir(row);
-          if (data && (data < dataDa || data > dataA)) continue;
           const esistente = perNumero.get(row.numero_fir);
           // un solo record per numero: si tiene quello con più informazioni
           if (!esistente || (!esistente.codice_eer && row.codice_eer) || (!esistente.stato && row.stato)) {
@@ -205,13 +220,78 @@ export function RentriFirDaFirmarePanel({ cliente }: { cliente: RentriCliente })
         errori.push(`${s.label}: ${e.message}`);
       }
     }
+
+    // Formulari che il programma ha registrato sul RENTRI e che la lettura qui sopra non ha
+    // restituito (RENTRI bloccato o lento): si mostrano comunque, dichiarando che lo stato
+    // non è stato riletto. Sola lettura, nessuna modifica.
+    let aggiunti = 0;
+    try {
+      const { data, error } = await (supabase as any)
+        .from("fir_forms")
+        .select(
+          "id,numero_fir,status,tenant_id,codice_eer,quantita,unita_misura,data_partenza,updated_at,produttore_denominazione,produttore_codice_fiscale,produttore_indirizzo,trasportatore_denominazione,trasportatore_codice_fiscale,destinatario_denominazione,destinatario_codice_fiscale,form_data->>rentri_fir_id",
+        )
+        .in("tenant_id", Object.keys(TENANT_SOCIETA))
+        .eq("status", "bozza")
+        .eq("deleted_by_user", false)
+        .not("form_data->>rentri_fir_id", "is", null)
+        .gte("updated_at", `${dal}T00:00:00Z`)
+        .order("updated_at", { ascending: false })
+        .order("id")
+        .limit(500);
+      if (error) throw error;
+      const mancanti = righeLocaliMancanti((data ?? []) as FormularioSalvato[], new Set(perNumero.keys()));
+      for (const f of mancanti) {
+        const societa = TENANT_SOCIETA[f.tenant_id] ?? "multy";
+        const label = SOCIETA.find((x) => x.key === societa)!.label;
+        const row = mapRow(
+          {
+            numero_fir: f.numero_fir,
+            codice_eer: f.codice_eer,
+            quantita: f.quantita,
+            unita_misura: f.unita_misura,
+            data_creazione: f.updated_at,
+            data_emissione: f.data_partenza ?? f.updated_at,
+            produttore: {
+              codice_fiscale: f.produttore_codice_fiscale,
+              denominazione: f.produttore_denominazione,
+              indirizzo: f.produttore_indirizzo,
+            },
+            trasportatori: [{ codice_fiscale: f.trasportatore_codice_fiscale, denominazione: f.trasportatore_denominazione }],
+            destinatari: [{ codice_fiscale: f.destinatario_codice_fiscale, denominazione: f.destinatario_denominazione }],
+          },
+          societa,
+          label,
+        );
+        if (!row.numero_fir) continue;
+        if (!row.ruoli.length) {
+          row.ruoli = [`${label} (formulario del programma)`];
+          row.ruolo = row.ruoli[0];
+        }
+        row.locale = true;
+        row.accettato = false;
+        row.stato = "Inviato al RENTRI · stato non riletto";
+        perNumero.set(row.numero_fir, row);
+        aggiunti++;
+      }
+    } catch (e: any) {
+      errori.push(`Formulari del programma: ${e.message}`);
+    }
+
     const acc = [...perNumero.values()];
     acc.sort((a, b) => (b.data_emissione ?? b.data_creazione).localeCompare(a.data_emissione ?? a.data_creazione));
     setRows(acc);
     setLoading(false);
+    setAvvisoRentri(
+      errori.length
+        ? `Il RENTRI non ha risposto (${errori.join(" · ")}). ${aggiunti} formulari qui sotto arrivano dal programma: risultano inviati al RENTRI, ma lo stato non è stato riletto ora.`
+        : aggiunti
+          ? `${aggiunti} formulari risultano inviati al RENTRI dal programma ma il RENTRI non li ha restituiti in elenco: stato non riletto.`
+          : null,
+    );
     if (errori.length) toast.error(`RENTRI — ${errori.join(" · ")}`);
     else toast.success(`${acc.length} formulari letti dal RENTRI`);
-  }, [dataDa, dataA]);
+  }, [giorni]);
 
   useEffect(() => {
     carica();
@@ -428,6 +508,21 @@ export function RentriFirDaFirmarePanel({ cliente }: { cliente: RentriCliente })
           ))}
         </div>
 
+        <div className="flex overflow-hidden rounded-md border border-border">
+          {([7, 30] as const).map((g) => (
+            <button
+              key={g}
+              onClick={() => setGiorni(g)}
+              disabled={loading}
+              className={`px-3 py-2 text-xs font-semibold ${
+                giorni === g ? "bg-primary text-primary-foreground" : "bg-card text-muted-foreground"
+              }`}
+            >
+              Ultimi {g} giorni
+            </button>
+          ))}
+        </div>
+
         <div className="relative">
           <Search size={14} className="absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground" />
           <input
@@ -438,6 +533,12 @@ export function RentriFirDaFirmarePanel({ cliente }: { cliente: RentriCliente })
           />
         </div>
       </div>
+
+      {avvisoRentri && (
+        <div role="alert" className="rounded-md border border-amber-500/50 bg-amber-500/10 px-3 py-2 text-sm text-amber-700">
+          {avvisoRentri}
+        </div>
+      )}
 
       <div className="flex flex-wrap gap-3 text-xs text-muted-foreground">
         {SOCIETA.map((s) => (
@@ -488,6 +589,7 @@ export function RentriFirDaFirmarePanel({ cliente }: { cliente: RentriCliente })
                     className={`rounded px-2 py-0.5 text-[11px] font-semibold ${
                       r.accettato ? "bg-emerald-500/15 text-emerald-600" : "bg-amber-500/15 text-amber-600"
                     }`}
+                    title={r.locale ? "Dato del programma: il RENTRI non è stato riletto per questo formulario" : undefined}
                   >
                     {r.stato || (r.accettato ? "Accettato" : "Da firmare")}
                   </span>
@@ -501,7 +603,7 @@ export function RentriFirDaFirmarePanel({ cliente }: { cliente: RentriCliente })
                     >
                       Dettaglio
                     </button>
-                    {!r.accettato && r.societaFirma && (
+                    {!r.locale && !r.accettato && r.societaFirma && (
                       <button
                         onClick={() => apriFirma(r)}
                         className="inline-flex items-center gap-1 rounded bg-amber-500 px-2 py-1 text-[11px] font-semibold text-black"
@@ -514,7 +616,7 @@ export function RentriFirDaFirmarePanel({ cliente }: { cliente: RentriCliente })
                         Come produttore · {r.stato || "in lavorazione"}
                       </span>
                     )}
-                    {scaricoProduttoreAmmesso({
+                    {!r.locale && scaricoProduttoreAmmesso({
                       numero_fir: r.numero_fir,
                       codice_eer: r.codice_eer,
                       quantita: r.quantita,
