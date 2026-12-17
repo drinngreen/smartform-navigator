@@ -2,6 +2,7 @@ import { assertEquals, assert } from "https://deno.land/std@0.224.0/assert/mod.t
 import {
   handleRentriProxy, buildUpstreamBody, resolveRoute, configKey,
   errorCodeForStatus, sanitizeMessage, extractMsg,
+  azzeraBlocchiRentri, pausaResiduaMs, PAUSA_BLOCCO_RENTRI_MS,
 } from "./handler.ts";
 
 const BRIDGE = "https://bridge.test";
@@ -283,4 +284,40 @@ Deno.test("errore reale del bridge: messaggio sanitizzato, nessuna chiave espost
   assertEquals(res.status, 500);
   assertEquals(body.error_code, "BRIDGE_ERROR");
   assertEquals(String(body.error).includes(KEY), false);
+});
+
+
+Deno.test("dopo un 423 del RENTRI le richieste successive non vengono più inoltrate", async () => {
+  azzeraBlocchiRentri();
+  const { impl, calls } = mockFetch(() =>
+    new Response(JSON.stringify({ status: 423, model_state: { generic: ["sys.issuerIsBanned"] } }), { status: 423 })
+  );
+  const opts = { fetchImpl: impl, bridgeUrl: BRIDGE, bridgeKey: KEY };
+
+  const prima = await handleRentriProxy(makeReq(GET_BLOCCHI), opts);
+  assertEquals(prima.status, 423);
+  await prima.text();
+  assertEquals(calls.length, 1);
+
+  // Stessa società (alias multy): nessuna nuova chiamata al bridge.
+  const seconda = await handleRentriProxy(makeReq({ ...GET_BLOCCHI, cliente: "multy" }), opts);
+  const corpo = await seconda.json();
+  assertEquals(seconda.status, 423);
+  assertEquals(corpo.error_code, "RENTRI_LOCKED");
+  assertEquals(corpo.data.in_pausa, true);
+  assertEquals(calls.length, 1);
+
+  // Un'altra società non è coinvolta dal blocco.
+  const niyol = await handleRentriProxy(makeReq({ ...GET_BLOCCHI, cliente: "niyol" }), opts);
+  await niyol.text();
+  assertEquals(calls.length, 2);
+  azzeraBlocchiRentri();
+});
+
+Deno.test("la pausa dopo il blocco dura 15 minuti dall'ultimo 423 e poi finisce", () => {
+  const t0 = Date.parse("2026-12-17T13:39:48Z");
+  assertEquals(PAUSA_BLOCCO_RENTRI_MS, 15 * 60 * 1000);
+  assertEquals(pausaResiduaMs(t0, t0 + 5 * 60 * 1000), 10 * 60 * 1000);
+  assertEquals(pausaResiduaMs(t0, t0 + 15 * 60 * 1000), 0);
+  assertEquals(pausaResiduaMs(null, t0), 0);
 });

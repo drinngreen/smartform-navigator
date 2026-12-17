@@ -413,6 +413,80 @@ export function extractIdentificativoRentri(data: unknown): string | null {
   return null;
 }
 
+/* ── Pausa dopo un blocco del RENTRI (423 sys.issuerIsBanned) ──
+ * Dopo un 423 nessuna richiesta della stessa società raggiunge il RENTRI per
+ * PAUSA_BLOCCO_RENTRI_MS: ogni tentativo durante il blocco rischia di allungarlo.
+ * La pausa vale per tutti i PC: è letta dal diario rentri_operazioni e tenuta
+ * in memoria. Le richieste fermate qui NON vengono scritte nel diario,
+ * altrimenti la pausa si rinnoverebbe da sola. */
+export const PAUSA_BLOCCO_RENTRI_MS = 15 * 60 * 1000;
+const blocchiInMemoria = new Map<string, number>();
+
+/** Solo per i test: dimentica i blocchi tenuti in memoria. */
+export function azzeraBlocchiRentri(): void { blocchiInMemoria.clear(); }
+
+/** Millisecondi di pausa ancora da attendere dato l'istante dell'ultimo 423. */
+export function pausaResiduaMs(ultimo423Ms: number | null | undefined, adessoMs: number): number {
+  if (!ultimo423Ms || !Number.isFinite(ultimo423Ms)) return 0;
+  return Math.max(0, ultimo423Ms + PAUSA_BLOCCO_RENTRI_MS - adessoMs);
+}
+
+function societaConStessoIssuer(cliente: string): string[] {
+  const issuer = ISSUER_MAP[norm(cliente)];
+  if (!issuer) return [];
+  return Object.keys(ISSUER_MAP)
+    .filter((k) => ISSUER_MAP[k] === issuer)
+    .map((k) => COMPANY_ALIAS[k])
+    .filter(Boolean);
+}
+
+async function leggiPausaResidua(fetchImpl: typeof fetch, cliente: string): Promise<number> {
+  const issuer = ISSUER_MAP[norm(cliente)] ?? norm(cliente);
+  const adesso = Date.now();
+  const inMemoria = pausaResiduaMs(blocchiInMemoria.get(issuer), adesso);
+  if (inMemoria > 0) return inMemoria;
+  try {
+    const url = env("SUPABASE_URL");
+    const serviceKey = env("SUPABASE_SERVICE_ROLE_KEY");
+    const societa = societaConStessoIssuer(cliente);
+    if (!url || !serviceKey || societa.length === 0) return 0;
+    const da = new Date(adesso - PAUSA_BLOCCO_RENTRI_MS).toISOString();
+    const query = `select=created_at&http_status=eq.423&company=in.(${societa.join(",")})` +
+      `&created_at=gte.${encodeURIComponent(da)}&order=created_at.desc&limit=1`;
+    const res = await fetchImpl(`${url}/rest/v1/rentri_operazioni?${query}`, {
+      headers: { apikey: serviceKey, Authorization: `Bearer ${serviceKey}` },
+    });
+    if (!res.ok) { await res.text().catch(() => ""); return 0; }
+    const righe = (await res.json()) as Array<{ created_at?: string }>;
+    const ultimo = righe?.[0]?.created_at ? Date.parse(righe[0].created_at) : null;
+    const residua = pausaResiduaMs(ultimo, adesso);
+    if (residua > 0 && ultimo) blocchiInMemoria.set(issuer, ultimo);
+    return residua;
+  } catch (err) {
+    // Se il diario non risponde non fermo il lavoro: si procede come prima.
+    console.warn("[rentri-vps] lettura pausa blocco non riuscita:", err instanceof Error ? err.message : String(err));
+    return 0;
+  }
+}
+
+function rispostaRentriBloccato(attesa: number, attempts: unknown[], inPausa: boolean): Response {
+  const minuti = Math.max(1, Math.ceil(attesa / 60000));
+  return json(
+    {
+      success: false,
+      status: 423,
+      mode: "real",
+      error_code: "RENTRI_LOCKED",
+      error: `Il RENTRI ha temporaneamente bloccato le richieste da questo sistema. Riprovare fra circa ${minuti} minuti, senza insistere: ogni tentativo durante il blocco lo allunga. Si può continuare a lavorare in locale o con il formulario cartaceo.`,
+      data: { rentri_locked: true, retry_after_ms: attesa, in_pausa: inPausa },
+      attempts,
+      retry_after_ms: attesa,
+      sent_to_bridge: !inPausa,
+    },
+    423,
+  );
+}
+
 /** Tracciamento obbligatorio: best-effort, non deve mai bloccare l'operazione RENTRI. */
 async function tracciaOperazione(
   fetchImpl: typeof fetch,
@@ -548,6 +622,13 @@ export async function handleRentriProxy(req: Request, options: HandlerOptions = 
     );
   }
 
+
+  /* ── Pausa dopo un blocco del RENTRI: nessuna chiamata esterna ── */
+  const pausa = await leggiPausaResidua(fetchImpl, candidates[0]);
+  if (pausa > 0) {
+    console.warn(`[rentri-vps] RENTRI in pausa dopo un blocco: richiesta non inoltrata, restano ${pausa}ms`);
+    return rispostaRentriBloccato(pausa, [], true);
+  }
 
   const attempts: Array<{
     cliente: string; company: string; status: number; success: boolean;
@@ -725,21 +806,10 @@ export async function handleRentriProxy(req: Request, options: HandlerOptions = 
       // Blocco temporaneo del RENTRI (ban WAF, 423 Locked): nessun retry automatico,
       // il chiamante attende retry_after_ms e nel frattempo lavora in locale/cartaceo.
       if (res.status === 423) {
-        const attesa = retryAfterMs(res.headers?.get?.("retry-after") ?? null);
-        console.warn(`[rentri-vps] 423 RENTRI bloccato: attesa consigliata ${attesa}ms`);
-        return json(
-          {
-            success: false,
-            status: 423,
-            mode: "real",
-            error_code: "RENTRI_LOCKED",
-            error: "Il RENTRI ha temporaneamente bloccato le richieste da questo sistema. Attendere prima di riprovare: si può continuare a lavorare in locale o con il formulario cartaceo.",
-            data: { rentri_locked: true, retry_after_ms: attesa },
-            attempts,
-            retry_after_ms: attesa,
-          },
-          423,
-        );
+        const attesa = Math.max(PAUSA_BLOCCO_RENTRI_MS, retryAfterMs(res.headers?.get?.("retry-after") ?? null));
+        blocchiInMemoria.set(ISSUER_MAP[norm(cur)] ?? norm(cur), Date.now());
+        console.warn(`[rentri-vps] 423 RENTRI bloccato: pausa di ${attesa}ms per tutte le richieste`);
+        return rispostaRentriBloccato(attesa, attempts, false);
       }
 
       if (res.status !== 500 || !allowFallback || i === candidates.length - 1) break outer;
