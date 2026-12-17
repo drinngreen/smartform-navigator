@@ -114,3 +114,6 @@
 ## Troppe letture RENTRI dalla Vista veloce (17/12/2026)
 - [x] Lettura storica RENTRI al massimo ogni 6 ore per PC (o con «Rileggi»), ultimi 7 giorni ogni 15 minuti: il 17/12 fra le 11 e le 12 le letture erano 1.593/ora con 31 rifiuti «troppe richieste»
 - [x] Stessa regola nelle altre schermate: stato Registri RENTRI valido 30 minuti senza rilettura al ritorno sulla finestra, «FIR in arrivo» dell'Impianto ogni 2 minuti
+
+## Sospensione tentativi RENTRI Multy (17/12/2026)
+- [x] Fermato ogni inoltro Multy senza ripartenza dopo 15 minuti; Niyol e dati operativi invariati. Servizio distribuito, 21 prove isolate superate e due richieste al servizio attivo fermate prima del RENTRI (sent_to_bridge=false).

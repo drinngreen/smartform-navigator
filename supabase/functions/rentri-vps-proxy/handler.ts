@@ -17,6 +17,8 @@ export interface HandlerOptions {
   bridgeUrl?: string;
   /** Bridge key override (tests). Never logged nor returned. */
   bridgeKey?: string;
+  /** Server-side suspension override for isolated tests; never read from request bodies. */
+  issuerSospesi?: readonly string[];
   /** Fetch timeout override (tests). */
   timeoutMs?: number;
 }
@@ -419,6 +421,8 @@ export function extractIdentificativoRentri(data: unknown): string | null {
  * La pausa vale per tutti i PC: è letta dal diario rentri_operazioni e tenuta
  * in memoria. Le richieste fermate qui NON vengono scritte nel diario,
  * altrimenti la pausa si rinnoverebbe da sola. */
+// Explicit stop requested on 17/12/2026: no timed or caller-driven resumption.
+export const ISSUER_SOSPESI: readonly string[] = ["12347770013"];
 export const PAUSA_BLOCCO_RENTRI_MS = 15 * 60 * 1000;
 const blocchiInMemoria = new Map<string, number>();
 
@@ -622,6 +626,18 @@ export async function handleRentriProxy(req: Request, options: HandlerOptions = 
     );
   }
 
+
+  // Permanent operational suspension takes precedence over the timed cooldown.
+  // Applies to all Multy aliases, manual calls and scheduled calls, on every PC.
+  const issuer = ISSUER_MAP[norm(candidates[0])];
+  if ((options.issuerSospesi ?? ISSUER_SOSPESI).includes(issuer)) {
+    return json({
+      success: false, status: 423, mode: "real", error_code: "RENTRI_LOCKED",
+      error: "Collegamento RENTRI Multy sospeso su richiesta. Nessun tentativo viene inoltrato; la ripresa richiede autorizzazione esplicita, non avviene dopo 15 minuti.",
+      data: { rentri_locked: true, in_pausa: true, sospensione_manuale: true },
+      attempts: [], sent_to_bridge: false,
+    }, 423);
+  }
 
   /* ── Pausa dopo un blocco del RENTRI: nessuna chiamata esterna ── */
   const pausa = await leggiPausaResidua(fetchImpl, candidates[0]);

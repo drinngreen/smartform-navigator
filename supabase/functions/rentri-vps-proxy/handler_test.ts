@@ -21,6 +21,8 @@ interface Captured { url: string; init: RequestInit; body: Record<string, unknow
 function mockFetch(responder: (c: Captured) => Response | Promise<Response>) {
   const calls: Captured[] = [];
   const impl = (async (url: string | URL | Request, init?: RequestInit) => {
+    // Internal audit/cooldown traffic is not a bridge call; never use live data in tests.
+    if (String(url).includes("/rest/v1/")) return new Response("[]", { status: 200 });
     const captured: Captured = {
       url: String(url),
       init: init ?? {},
@@ -47,7 +49,7 @@ Deno.test("multyproget è alias configurativo di multy ma resta cliente=multypro
   );
 
   const res = await handleRentriProxy(makeReq(GET_BLOCCHI), {
-    fetchImpl: impl, bridgeUrl: BRIDGE, bridgeKey: KEY,
+    fetchImpl: impl, bridgeUrl: BRIDGE, issuerSospesi: [], bridgeKey: KEY,
   });
   await res.text();
 
@@ -62,7 +64,7 @@ Deno.test("multyproget è alias configurativo di multy ma resta cliente=multypro
 
   // registro e blocchi risolti dalla config multy
   assertEquals(
-    resolveRoute("REGISTRO", "multyproget", {}).path,
+    resolveRoute("REGISTRO", "multyproget", { registro_id: "RQEL39R7NS0" }).path,
     "/dati-registri/v1.0/operatore/RQEL39R7NS0/movimenti",
   );
   assertEquals(
@@ -77,7 +79,7 @@ Deno.test("risposta bridge 200 propagata come successo", async () => {
     new Response(JSON.stringify({ blocchi: [{ codice_blocco: "ZRZXR" }] }), { status: 200 })
   );
   const res = await handleRentriProxy(makeReq(GET_BLOCCHI), {
-    fetchImpl: impl, bridgeUrl: BRIDGE, bridgeKey: KEY,
+    fetchImpl: impl, bridgeUrl: BRIDGE, issuerSospesi: [], bridgeKey: KEY,
   });
   const body = await res.json();
   assertEquals(res.status, 200);
@@ -90,7 +92,7 @@ Deno.test("risposta bridge 500 propagata come HTTP 500 (non 200)", async () => {
     new Response(JSON.stringify({ error: "Errore del bridge RENTRI" }), { status: 500 })
   );
   const res = await handleRentriProxy(makeReq(GET_BLOCCHI), {
-    fetchImpl: impl, bridgeUrl: BRIDGE, bridgeKey: KEY,
+    fetchImpl: impl, bridgeUrl: BRIDGE, issuerSospesi: [], bridgeKey: KEY,
   });
   const body = await res.json();
   assertEquals(res.status, 500);
@@ -104,7 +106,7 @@ Deno.test("risposta bridge 4xx propagata con lo stesso status", async () => {
     new Response(JSON.stringify({ message: "non autorizzato" }), { status: 401 })
   );
   const res = await handleRentriProxy(makeReq(GET_BLOCCHI), {
-    fetchImpl: impl, bridgeUrl: BRIDGE, bridgeKey: KEY,
+    fetchImpl: impl, bridgeUrl: BRIDGE, issuerSospesi: [], bridgeKey: KEY,
   });
   const body = await res.json();
   assertEquals(res.status, 401);
@@ -117,7 +119,7 @@ Deno.test("bridge irraggiungibile → HTTP 502 con body strutturato", async () =
     throw new TypeError("tcp connect error: Connection refused");
   });
   const res = await handleRentriProxy(makeReq(GET_BLOCCHI), {
-    fetchImpl: impl, bridgeUrl: BRIDGE, bridgeKey: KEY,
+    fetchImpl: impl, bridgeUrl: BRIDGE, issuerSospesi: [], bridgeKey: KEY,
   });
   const body = await res.json();
   assertEquals(res.status, 502);
@@ -134,7 +136,7 @@ Deno.test("timeout (abort) → HTTP 502", async () => {
     throw err;
   });
   const res = await handleRentriProxy(makeReq(GET_BLOCCHI), {
-    fetchImpl: impl, bridgeUrl: BRIDGE, bridgeKey: KEY, timeoutMs: 5,
+    fetchImpl: impl, bridgeUrl: BRIDGE, issuerSospesi: [], bridgeKey: KEY, timeoutMs: 5,
   });
   const body = await res.json();
   assertEquals(res.status, 502);
@@ -144,7 +146,7 @@ Deno.test("timeout (abort) → HTTP 502", async () => {
 Deno.test("bridge key assente: nessun header x-bridge-key e nessun segreto nel body", async () => {
   const { impl, calls } = mockFetch(() => new Response("{}", { status: 200 }));
   const res = await handleRentriProxy(makeReq(GET_BLOCCHI), {
-    fetchImpl: impl, bridgeUrl: BRIDGE, bridgeKey: "",
+    fetchImpl: impl, bridgeUrl: BRIDGE, issuerSospesi: [], bridgeKey: "",
   });
   const raw = await res.text();
   const headers = (calls[0].init.headers ?? {}) as Record<string, string>;
@@ -155,7 +157,7 @@ Deno.test("bridge key assente: nessun header x-bridge-key e nessun segreto nel b
 Deno.test("bridge key presente: inviata come header, mai nella risposta", async () => {
   const { impl, calls } = mockFetch(() => new Response("{}", { status: 500 }));
   const res = await handleRentriProxy(makeReq(GET_BLOCCHI), {
-    fetchImpl: impl, bridgeUrl: BRIDGE, bridgeKey: KEY,
+    fetchImpl: impl, bridgeUrl: BRIDGE, issuerSospesi: [], bridgeKey: KEY,
   });
   const raw = await res.text();
   const headers = (calls[0].init.headers ?? {}) as Record<string, string>;
@@ -167,7 +169,7 @@ Deno.test("bridge key presente: inviata come header, mai nella risposta", async 
 Deno.test("route GET esplicita: nessun retry su altri candidati", async () => {
   const { impl, calls } = mockFetch(() => new Response(JSON.stringify({ error: "boom" }), { status: 500 }));
   const res = await handleRentriProxy(makeReq(GET_BLOCCHI), {
-    fetchImpl: impl, bridgeUrl: BRIDGE, bridgeKey: KEY,
+    fetchImpl: impl, bridgeUrl: BRIDGE, issuerSospesi: [], bridgeKey: KEY,
   });
   await res.text();
   assertEquals(calls.length, 1);
@@ -181,7 +183,7 @@ Deno.test("dry-run: nessuna fetch esterna e nessuna scrittura", async () => {
     throw new Error("La fetch non deve mai essere chiamata in dry-run");
   });
   const res = await handleRentriProxy(makeReq({ ...GET_BLOCCHI, dry_run: true }), {
-    fetchImpl: impl, bridgeUrl: BRIDGE, bridgeKey: KEY,
+    fetchImpl: impl, bridgeUrl: BRIDGE, issuerSospesi: [], bridgeKey: KEY,
   });
   const body = await res.json();
   assertEquals(calls.length, 0);
@@ -194,7 +196,7 @@ Deno.test("dry-run: nessuna fetch esterna e nessuna scrittura", async () => {
 Deno.test("dry-run: anteprima corretta di multyproget con alias configurativo multy", async () => {
   const { impl, calls } = mockFetch(() => new Response("{}", { status: 200 }));
   const res = await handleRentriProxy(makeReq({ ...GET_BLOCCHI, dry_run: true }), {
-    fetchImpl: impl, bridgeUrl: BRIDGE, bridgeKey: KEY,
+    fetchImpl: impl, bridgeUrl: BRIDGE, issuerSospesi: [], bridgeKey: KEY,
   });
   const body = await res.json();
   assertEquals(calls.length, 0);
@@ -214,7 +216,7 @@ Deno.test("dry-run: anteprima corretta di multyproget con alias configurativo mu
 Deno.test("dry-run: dati obbligatori mancanti → 400 con validazione", async () => {
   const { impl, calls } = mockFetch(() => new Response("{}", { status: 200 }));
   const res = await handleRentriProxy(makeReq({ dry_run: true, payload: null }), {
-    fetchImpl: impl, bridgeUrl: BRIDGE, bridgeKey: KEY,
+    fetchImpl: impl, bridgeUrl: BRIDGE, issuerSospesi: [], bridgeKey: KEY,
   });
   const body = await res.json();
   assertEquals(calls.length, 0);
@@ -228,7 +230,7 @@ Deno.test("dry-run: cliente sconosciuto → 422 con errori di validazione", asyn
   const { impl, calls } = mockFetch(() => new Response("{}", { status: 200 }));
   const res = await handleRentriProxy(
     makeReq({ cliente: "sconosciuto", tipo_operazione: "LISTA_BLOCCHI", dry_run: true }),
-    { fetchImpl: impl, bridgeUrl: BRIDGE, bridgeKey: KEY },
+    { fetchImpl: impl, bridgeUrl: BRIDGE, issuerSospesi: [], bridgeKey: KEY },
   );
   const body = await res.json();
   assertEquals(calls.length, 0);
@@ -244,7 +246,7 @@ Deno.test("dry-run: nessun segreto nell'anteprima né nei log", async () => {
   try {
     const { impl } = mockFetch(() => new Response("{}", { status: 200 }));
     const res = await handleRentriProxy(makeReq({ ...GET_BLOCCHI, dry_run: true }), {
-      fetchImpl: impl, bridgeUrl: BRIDGE, bridgeKey: KEY,
+      fetchImpl: impl, bridgeUrl: BRIDGE, issuerSospesi: [], bridgeKey: KEY,
     });
     const raw = await res.text();
     assertEquals(raw.includes(KEY), false);
@@ -278,7 +280,7 @@ Deno.test("errore reale del bridge: messaggio sanitizzato, nessuna chiave espost
     new Response(JSON.stringify({ error: `firma fallita con x-bridge-key: ${KEY}` }), { status: 500 })
   );
   const res = await handleRentriProxy(makeReq(GET_BLOCCHI), {
-    fetchImpl: impl, bridgeUrl: BRIDGE, bridgeKey: KEY,
+    fetchImpl: impl, bridgeUrl: BRIDGE, issuerSospesi: [], bridgeKey: KEY,
   });
   const body = await res.json();
   assertEquals(res.status, 500);
@@ -292,7 +294,7 @@ Deno.test("dopo un 423 del RENTRI le richieste successive non vengono più inolt
   const { impl, calls } = mockFetch(() =>
     new Response(JSON.stringify({ status: 423, model_state: { generic: ["sys.issuerIsBanned"] } }), { status: 423 })
   );
-  const opts = { fetchImpl: impl, bridgeUrl: BRIDGE, bridgeKey: KEY };
+  const opts = { fetchImpl: impl, bridgeUrl: BRIDGE, issuerSospesi: [], bridgeKey: KEY };
 
   const prima = await handleRentriProxy(makeReq(GET_BLOCCHI), opts);
   assertEquals(prima.status, 423);
@@ -320,4 +322,35 @@ Deno.test("la pausa dopo il blocco dura 15 minuti dall'ultimo 423 e poi finisce"
   assertEquals(pausaResiduaMs(t0, t0 + 5 * 60 * 1000), 10 * 60 * 1000);
   assertEquals(pausaResiduaMs(t0, t0 + 15 * 60 * 1000), 0);
   assertEquals(pausaResiduaMs(null, t0), 0);
+});
+
+Deno.test("sospensione Multy: nessun tentativo dopo 15 minuti, nessun bypass dal corpo", async () => {
+  let chiamate = 0;
+  const impl = (async () => { chiamate++; throw new Error("Non deve chiamare servizi esterni"); }) as typeof fetch;
+  const oraReale = Date.now;
+  try {
+    for (const minuti of [0, 16, 60, 24 * 60]) {
+      Date.now = () => Date.parse("2026-12-17T15:29:00Z") + minuti * 60000;
+      for (const cliente of ["multy", "multyproget"]) {
+        const res = await handleRentriProxy(makeReq({ ...GET_BLOCCHI, cliente, issuerSospesi: [] }),
+          { fetchImpl: impl, bridgeUrl: BRIDGE, bridgeKey: KEY });
+        const corpo = await res.json();
+        assertEquals(res.status, 423);
+        assertEquals(corpo.sent_to_bridge, false);
+        assertEquals(corpo.data.sospensione_manuale, true);
+        assertEquals(corpo.retry_after_ms, undefined);
+      }
+    }
+    assertEquals(chiamate, 0);
+  } finally { Date.now = oraReale; }
+});
+
+Deno.test("sospensione Multy non ferma Niyol", async () => {
+  azzeraBlocchiRentri();
+  const { impl, calls } = mockFetch(() => new Response(JSON.stringify({ success: true }), { status: 200 }));
+  const res = await handleRentriProxy(makeReq({ ...GET_BLOCCHI, cliente: "niyol" }),
+    { fetchImpl: impl, bridgeUrl: BRIDGE, bridgeKey: KEY });
+  assertEquals(res.status, 200);
+  await res.text();
+  assertEquals(calls.length, 1);
 });
