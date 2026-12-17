@@ -1,6 +1,9 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { supabase } from "@/lib/supabaseClient";
 import { useAuth } from "./useAuth";
+import { creaPromemoriaBozzeFir } from "@/lib/notificheBozzeFir";
+
+let contatoreCanali = 0;
 
 export interface Notification {
   id: string;
@@ -25,6 +28,8 @@ interface UseNotificationsOptions {
 
 export function useNotifications(options?: UseNotificationsOptions) {
   const { user } = useAuth();
+  // L'oggetto utente cambia a ogni rinnovo della sessione: le riletture dipendono solo dall'id.
+  const userId = user?.id ?? null;
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -33,11 +38,11 @@ export function useNotifications(options?: UseNotificationsOptions) {
   const tenantId = options?.tenantId;
 
   const fetchNotifications = useCallback(async () => {
-    if (!user) return;
+    if (!userId) return;
     let query = supabase
       .from("notifications")
       .select("*")
-      .eq("user_id", user.id)
+      .eq("user_id", userId)
       .order("created_at", { ascending: false })
       .limit(50);
 
@@ -58,70 +63,42 @@ export function useNotifications(options?: UseNotificationsOptions) {
       setUnreadCount(data.filter((n: any) => !n.is_read).length);
     }
     setLoading(false);
-  }, [user, appContext, tenantId]);
+  }, [userId, appContext, tenantId]);
 
   useEffect(() => {
     fetchNotifications();
   }, [fetchNotifications]);
 
-  // Realtime subscription
+  // Realtime subscription: più modifiche ravvicinate producono una sola rilettura.
+  const canaleRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!user) return;
+    if (!userId) return;
+    if (!canaleRef.current) canaleRef.current = `notifications-realtime-${++contatoreCanali}`;
+    let timer: ReturnType<typeof setTimeout> | null = null;
     const channel = supabase
-      .channel("notifications-realtime")
+      .channel(canaleRef.current)
       .on("postgres_changes", {
         event: "*",
         schema: "public",
         table: "notifications",
-        filter: `user_id=eq.${user.id}`,
+        filter: `user_id=eq.${userId}`,
       }, () => {
-        fetchNotifications();
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(() => { void fetchNotifications(); }, 1500);
       })
       .subscribe();
 
-    return () => { supabase.removeChannel(channel); };
-  }, [user, fetchNotifications]);
-
-  // Generate FIR draft notifications on load (client-side check)
-  useEffect(() => {
-    if (!user) return;
-    const checkDraftFIRs = async () => {
-      const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
-      const { data: drafts } = await supabase
-        .from("fir_forms")
-        .select("id, numero_fir, created_at, tenant_id")
-        .eq("user_id", user.id)
-        .eq("status", "bozza")
-        .lt("created_at", twoHoursAgo);
-
-      if (!drafts?.length) return;
-
-      for (const draft of drafts) {
-        const { data: existing } = await supabase
-          .from("notifications")
-          .select("id")
-          .eq("user_id", user.id)
-          .eq("reference_id", draft.id)
-          .eq("type", "fir_draft")
-          .eq("is_read", false)
-          .limit(1);
-
-        if (!existing?.length) {
-          await supabase.from("notifications").insert({
-            user_id: user.id,
-            type: "fir_draft",
-            title: "FIR in bozza",
-            body: `Hai un FIR (#${draft.numero_fir || "senza numero"}) ancora in bozza da più di 2 ore.`,
-            reference_id: draft.id,
-            reference_type: "fir_form",
-            app_context: "transporter",
-            tenant_id: (draft as any).tenant_id || null,
-          });
-        }
-      }
+    return () => {
+      if (timer) clearTimeout(timer);
+      supabase.removeChannel(channel);
     };
-    checkDraftFIRs();
-  }, [user]);
+  }, [userId, fetchNotifications]);
+
+  // Promemoria «FIR in bozza»: controllo limitato, al massimo ogni 30 minuti per utente.
+  useEffect(() => {
+    if (!userId) return;
+    void creaPromemoriaBozzeFir(userId).catch(() => 0);
+  }, [userId]);
 
   const markAsRead = useCallback(async (id: string) => {
     await supabase.from("notifications").update({ is_read: true }).eq("id", id);
