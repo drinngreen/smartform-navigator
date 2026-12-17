@@ -1,5 +1,6 @@
 import { supabase } from "@/lib/supabaseClient";
 import { ANAGRAFICA_TENANT_ID, upsertSoggetto } from "@/lib/anagraficaSync";
+import { leggiPagineComplete } from "@/lib/leggiPagineComplete";
 
 /**
  * Registrazione automatica in anagrafica dei soggetti e delle sedi operative
@@ -124,8 +125,176 @@ export function soggettiDalFormulario(d: Record<string, any>): SoggettoFormulari
 export interface EsitoRegistrazione {
   aziendeCreate: string[];
   sediCreate: string[];
+  cantieriCreati: string[];
+  targheCreate: string[];
+  conducentiCreati: string[];
+  autorizzazioniCreate: string[];
   errori: string[];
 }
+
+export const esitoVuoto = (): EsitoRegistrazione => ({
+  aziendeCreate: [],
+  sediCreate: [],
+  cantieriCreati: [],
+  targheCreate: [],
+  conducentiCreati: [],
+  autorizzazioniCreate: [],
+  errori: [],
+});
+
+type Ruolo = SoggettoFormulario["ruolo"];
+
+/** Tutti i soggetti compilati, uno per ruolo, senza togliere le aziende ripetute. */
+export function soggettiPerRuolo(d: Record<string, any>): SoggettoFormulario[] {
+  const t = (v: unknown) => String(v ?? "").trim();
+  const tutti: SoggettoFormulario[] = [
+    { ruolo: "PRODUTTORE", denominazione: t(d.produttoreDenominazione), identificativo: t(d.produttoreCF), indirizzo: t(d.produttoreUnitaLocale) },
+    { ruolo: "DESTINATARIO", denominazione: t(d.destinatarioDenominazione), identificativo: t(d.destinatarioCF), indirizzo: t(d.destinatarioUnitaLocale) },
+    { ruolo: "TRASPORTATORE", denominazione: t(d.trasportatoreDenominazione), identificativo: t(d.trasportatoreCF), indirizzo: t(d.trasportatoreSituatoIn) },
+    { ruolo: "INTERMEDIARIO", denominazione: t(d.intermediarioDenominazione), identificativo: t(d.intermediarioCF), indirizzo: "" },
+  ];
+  return tutti.filter((s) => s.denominazione);
+}
+
+/**
+ * Chiave di confronto di un autista: stesse parole in qualsiasi ordine
+ * ("HADOVIC JASMIN" e "Jasmin Hadovic" sono la stessa persona).
+ */
+export const chiaveConducente = (nome: unknown) =>
+  String(nome ?? "")
+    .toUpperCase()
+    .split(/[^0-9A-ZÀ-Ü']+/)
+    .map((p) => p.replace(/'/g, ""))
+    .filter(Boolean)
+    .sort()
+    .join(" ");
+
+/** Cognome e nome come sono salvati in anagrafica: l'ultima parola è il nome. */
+export function scomponiConducente(valore: string): { cognome: string; nome: string } {
+  const parole = String(valore ?? "").trim().toUpperCase().split(/\s+/).filter(Boolean);
+  if (parole.length <= 1) return { cognome: parole[0] ?? "", nome: "" };
+  return { cognome: parole.slice(0, -1).join(" "), nome: parole[parole.length - 1] };
+}
+
+/** Targa senza spazi né trattini, in maiuscolo. */
+export const normalizzaTarga = (v: unknown) => normalizzaTesto(v);
+
+/** Data ISO da "2026-12-17" oppure "17/12/2026"; stringa vuota se non è una data. */
+export function dataIso(valore: unknown): string {
+  const testo = String(valore ?? "").trim();
+  const iso = testo.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`;
+  const it = testo.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/);
+  if (it) return `${it[3]}-${it[2].padStart(2, "0")}-${it[1].padStart(2, "0")}`;
+  return "";
+}
+
+export interface DettagliFormulario {
+  cantiere: { indirizzo: string; comune: string; provincia: string; cap: string } | null;
+  targhe: string[];
+  conducente: string;
+  autorizzazioni: { ruolo: Ruolo; numero: string; tipo: string; data: string }[];
+}
+
+/** Cantiere, targhe, autista e autorizzazioni scritti nel formulario. */
+export function dettagliDalFormulario(d: Record<string, any>): DettagliFormulario {
+  const t = (v: unknown) => String(v ?? "").trim();
+  const indirizzo = t(d.cantiereIndirizzo);
+  const targhe = Array.from(
+    new Set([t(d.targaAutomezzo), t(d.targaRimorchio)].map((x) => x.toUpperCase()).filter((x) => normalizzaTarga(x).length >= 5)),
+  );
+  const autorizzazioni = [
+    { ruolo: "PRODUTTORE" as Ruolo, numero: t(d.produttoreNumeroAut), tipo: t(d.produttoreTipoAut), data: dataIso(d.produttoreDataAut) },
+    { ruolo: "DESTINATARIO" as Ruolo, numero: t(d.destinatarioNumeroAut), tipo: t(d.destinatarioTipoAut), data: dataIso(d.destinatarioDataAut) },
+    { ruolo: "TRASPORTATORE" as Ruolo, numero: t(d.trasportatoreNumeroAlbo), tipo: "", data: dataIso(d.trasportatoreDataAlbo) },
+    { ruolo: "INTERMEDIARIO" as Ruolo, numero: t(d.intermediarioNumeroAlbo), tipo: "", data: "" },
+  ].filter((a) => normalizzaTesto(a.numero).length >= 2);
+  return {
+    cantiere: indirizzo
+      ? { indirizzo, comune: t(d.cantiereComune), provincia: t(d.cantiereProvincia).toUpperCase(), cap: t(d.cantiereCAP) }
+      : null,
+    targhe,
+    conducente: t(d.trasportatoreNomeAutista) || t(d.conducenteNomeCognome),
+    autorizzazioni,
+  };
+}
+
+/** Legge tutte le righe di una tabella di dettaglio per un'azienda, senza fermarsi alla prima pagina. */
+const righeAzienda = (tabella: string, colonne: string, aziendaId: string) =>
+  leggiPagineComplete<any>((da, a) =>
+    (supabase.from(tabella as any) as any).select(colonne).eq("cliente_id", aziendaId).order("id").range(da, a),
+  );
+
+async function registraCantiere(azienda: any, c: NonNullable<DettagliFormulario["cantiere"]>, tenantId: string, esito: EsitoRegistrazione) {
+  const chiave = normalizzaTesto([c.indirizzo, c.comune].join(" "));
+  // Il cantiere che coincide con la sede dell'azienda non è un cantiere.
+  if (chiave === normalizzaTesto([azienda.indirizzo, azienda.citta].join(" "))) return;
+  const esistenti = await righeAzienda("cliente_cantieri", "id,indirizzo,comune", azienda.id);
+  if (esistenti.some((r) => normalizzaTesto([r.indirizzo, r.comune].join(" ")) === chiave)) return;
+  const etichetta = [c.indirizzo, c.comune].filter(Boolean).join(", ");
+  const { error } = await supabase.from("cliente_cantieri").insert({
+    cliente_id: azienda.id,
+    tenant_id: tenantId,
+    denominazione: etichetta,
+    indirizzo: c.indirizzo,
+    comune: c.comune || null,
+    provincia: c.provincia || null,
+    note: /^\d{5}$/.test(c.cap) ? `CAP ${c.cap}` : null,
+    attivo: true,
+  } as any);
+  if (error) return void esito.errori.push(`Cantiere ${etichetta}: ${error.message}`);
+  esito.cantieriCreati.push(`${azienda.ragione_sociale} — ${etichetta}`);
+}
+
+async function registraTargheEConducente(azienda: any, det: DettagliFormulario, tenantId: string, esito: EsitoRegistrazione) {
+  if (det.targhe.length) {
+    const esistenti = await righeAzienda("cliente_targhe", "id,targa", azienda.id);
+    const presenti = new Set(esistenti.map((r) => normalizzaTarga(r.targa)));
+    for (const [i, targa] of det.targhe.entries()) {
+      if (presenti.has(normalizzaTarga(targa))) continue;
+      const { error } = await supabase.from("cliente_targhe").insert({
+        cliente_id: azienda.id,
+        tenant_id: tenantId,
+        targa,
+        // Solo la motrice porta con sé l'autista abituale, non il rimorchio.
+        conducente_default: i === 0 && det.conducente ? det.conducente.toUpperCase() : null,
+      } as any);
+      if (error) esito.errori.push(`Targa ${targa}: ${error.message}`);
+      else esito.targheCreate.push(targa);
+    }
+  }
+  const chiave = chiaveConducente(det.conducente);
+  if (!chiave) return;
+  const esistenti = await righeAzienda("cliente_conducenti", "id,cognome,nome", azienda.id);
+  if (esistenti.some((r) => chiaveConducente(`${r.cognome ?? ""} ${r.nome ?? ""}`) === chiave)) return;
+  const { cognome, nome } = scomponiConducente(det.conducente);
+  const { error } = await supabase.from("cliente_conducenti").insert({
+    cliente_id: azienda.id,
+    tenant_id: tenantId,
+    cognome,
+    nome: nome || null,
+  } as any);
+  if (error) esito.errori.push(`Autista ${det.conducente}: ${error.message}`);
+  else esito.conducentiCreati.push(det.conducente.toUpperCase());
+}
+
+async function registraAutorizzazione(azienda: any, a: DettagliFormulario["autorizzazioni"][number], tenantId: string, esito: EsitoRegistrazione) {
+  const esistenti = await righeAzienda("cliente_autorizzazioni", "id,numero_autorizzazione", azienda.id);
+  const chiave = normalizzaTesto(a.numero);
+  if (esistenti.some((r) => normalizzaTesto(r.numero_autorizzazione) === chiave)) return;
+  const { error } = await supabase.from("cliente_autorizzazioni").insert({
+    cliente_id: azienda.id,
+    tenant_id: tenantId,
+    numero_autorizzazione: a.numero,
+    tipo: a.ruolo,
+    ente_rilascio: a.tipo || null,
+    data_inizio: a.data || null,
+  } as any);
+  if (error) esito.errori.push(`Autorizzazione ${a.numero}: ${error.message}`);
+  else esito.autorizzazioniCreate.push(`${azienda.ragione_sociale} n. ${a.numero}`);
+}
+
+
 
 /** Ricerca l'azienda già presente in anagrafica, senza crearne una nuova. */
 async function trovaAzienda(soggetto: SoggettoFormulario) {
@@ -194,24 +363,29 @@ async function registraSedeOperativa(
 }
 
 /**
- * Registra in anagrafica i soggetti nuovi e le sedi operative nuove presenti
- * nel formulario. Non modifica mai registro, giacenze o dati storici.
+ * Registra in anagrafica tutto ciò che nel formulario è stato scritto a mano
+ * e ancora non c'è: aziende, sedi operative, cantiere, targhe, autista e
+ * autorizzazioni. Aggiunge soltanto: non modifica né cancella schede
+ * esistenti e non tocca mai registro, giacenze o dati storici.
  */
 export async function registraAnagraficheFormulario(
   d: Record<string, any>,
   tenantId: string = ANAGRAFICA_TENANT_ID,
 ): Promise<EsitoRegistrazione> {
-  const esito: EsitoRegistrazione = { aziendeCreate: [], sediCreate: [], errori: [] };
+  const esito = esitoVuoto();
+  const aziende = new Map<Ruolo, any>();
+  const perChiave = new Map<string, any>();
 
-  for (const soggetto of soggettiDalFormulario(d)) {
+  for (const soggetto of soggettiPerRuolo(d)) {
+    const chiave = normalizzaTesto(soggetto.identificativo) || normalizzaTesto(soggetto.denominazione);
     try {
-      const azienda = await trovaAzienda(soggetto);
+      let azienda = perChiave.get(chiave) ?? (await trovaAzienda(soggetto));
 
       if (!azienda) {
         const parti = scomponiIndirizzo(soggetto.indirizzo);
         const identificativo = soggetto.identificativo.replace(/\s/g, "").toUpperCase();
         const isPartitaIva = /^\d{11}$/.test(identificativo);
-        await upsertSoggetto({
+        const creata = await upsertSoggetto({
           tenantId,
           ragioneSociale: soggetto.denominazione,
           codiceFiscale: isPartitaIva ? "" : identificativo,
@@ -223,13 +397,45 @@ export async function registraAnagraficheFormulario(
           categoria: soggetto.ruolo,
         });
         esito.aziendeCreate.push(soggetto.denominazione);
-        continue;
+        azienda = {
+          id: creata.azienda_id,
+          ragione_sociale: soggetto.denominazione,
+          indirizzo: parti.via,
+          citta: parti.comune,
+          provincia: parti.provincia,
+          cap: parti.cap,
+        };
+      } else if (soggetto.indirizzo && !perChiave.has(chiave)) {
+        await registraSedeOperativa(azienda, soggetto.indirizzo, esito);
       }
 
-      if (soggetto.indirizzo) await registraSedeOperativa(azienda, soggetto.indirizzo, esito);
+      perChiave.set(chiave, azienda);
+      aziende.set(soggetto.ruolo, azienda);
     } catch (e: any) {
       esito.errori.push(`${soggetto.denominazione}: ${e?.message || e}`);
     }
+  }
+
+  const dettagli = dettagliDalFormulario(d);
+  const prova = async (etichetta: string, azione: () => Promise<void>) => {
+    try {
+      await azione();
+    } catch (e: any) {
+      esito.errori.push(`${etichetta}: ${e?.message || e}`);
+    }
+  };
+
+  const produttore = aziende.get("PRODUTTORE");
+  if (produttore?.id && dettagli.cantiere)
+    await prova("Cantiere", () => registraCantiere(produttore, dettagli.cantiere!, tenantId, esito));
+
+  const trasportatore = aziende.get("TRASPORTATORE");
+  if (trasportatore?.id)
+    await prova("Targhe e autista", () => registraTargheEConducente(trasportatore, dettagli, tenantId, esito));
+
+  for (const aut of dettagli.autorizzazioni) {
+    const azienda = aziende.get(aut.ruolo);
+    if (azienda?.id) await prova(`Autorizzazione ${aut.numero}`, () => registraAutorizzazione(azienda, aut, tenantId, esito));
   }
 
   return esito;
@@ -242,5 +448,32 @@ export function descriviEsitoRegistrazione(esito: EsitoRegistrazione): string {
     parti.push(`Nuove aziende in anagrafica: ${esito.aziendeCreate.join(", ")}`);
   if (esito.sediCreate.length)
     parti.push(`Nuove sedi operative: ${esito.sediCreate.join(" · ")}`);
+  if (esito.cantieriCreati?.length)
+    parti.push(`Nuovi cantieri: ${esito.cantieriCreati.join(" · ")}`);
+  if (esito.targheCreate?.length)
+    parti.push(`Nuove targhe: ${esito.targheCreate.join(", ")}`);
+  if (esito.conducentiCreati?.length)
+    parti.push(`Nuovi autisti: ${esito.conducentiCreati.join(", ")}`);
+  if (esito.autorizzazioniCreate?.length)
+    parti.push(`Nuove autorizzazioni: ${esito.autorizzazioniCreate.join(" · ")}`);
   return parti.join(" — ");
+}
+
+/**
+ * Esegue la registrazione e mostra l'esito senza mai interrompere il
+ * salvataggio o l'invio del formulario che l'ha richiesta.
+ */
+export async function registraAnagraficheConAvviso(
+  d: Record<string, any>,
+  avvisa: { success: (m: string) => void; error: (m: string) => void },
+  tenantId: string = ANAGRAFICA_TENANT_ID,
+): Promise<void> {
+  try {
+    const esito = await registraAnagraficheFormulario(d, tenantId);
+    const messaggio = descriviEsitoRegistrazione(esito);
+    if (messaggio) avvisa.success(messaggio);
+    if (esito.errori.length) avvisa.error(`Anagrafica: ${esito.errori.join(" · ")}`);
+  } catch (e: any) {
+    avvisa.error(`Anagrafica non aggiornata: ${e?.message || e}`);
+  }
 }

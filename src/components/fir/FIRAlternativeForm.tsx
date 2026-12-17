@@ -3,6 +3,7 @@ import { useLocation, useParams } from "react-router-dom";
 import { supabase } from "@/lib/supabaseClient";
 import { Zap, ZoomIn, ZoomOut, RotateCcw, Printer, Save } from "lucide-react";
 import { toast } from "sonner";
+import { registraAnagraficheConAvviso } from "@/lib/anagraficaAutoRegistrazione";
 import pag1 from "@/assets/formulario_pag_1.png";
 import pag2 from "@/assets/formulario_pag_2.png";
 import pag3 from "@/assets/formulario_pag_3.png";
@@ -1232,6 +1233,19 @@ export function FIRAlternativeForm({ presetNumeroFir, firFormId, assignedUserId,
 
       const { error: updateErr } = await supabase.from("fir_forms").update(updates).eq("id", targetId);
       if (updateErr) throw updateErr;
+
+      // Le aziende scritte a mano finiscono in anagrafica anche da questo modulo
+      // (solo Multyproget e Niyol: l'anagrafica condivisa è la loro).
+      if (tenantId === TENANT_ID_MAP.multyproget || tenantId === TENANT_ID_MAP.niyol) {
+        void registraAnagraficheConAvviso({
+          produttoreDenominazione: prodDen,
+          produttoreCF: prodCf,
+          destinatarioDenominazione: destDen,
+          destinatarioCF: destCf,
+          trasportatoreDenominazione: trasDen,
+          trasportatoreCF: trasCf,
+        }, toast);
+      }
 
       // Sincronizzazione delle sole informazioni incomplete: senza firma del
       // destinatario o conferma cartacea non si modifica alcuna giacenza.

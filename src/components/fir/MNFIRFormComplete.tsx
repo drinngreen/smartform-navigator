@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useLocation } from "react-router-dom";
 import { supabase } from "@/lib/supabaseClient";
-import { registraAnagraficheFormulario, descriviEsitoRegistrazione } from "@/lib/anagraficaAutoRegistrazione";
+import { registraAnagraficheConAvviso } from "@/lib/anagraficaAutoRegistrazione";
 import { resolveWorkflowStatus, isFalseSubmitted } from "@/lib/firWorkflowStatus";
 import { classifyRentriDeparture } from "@/lib/rentriFirStatus";
 
@@ -1055,6 +1055,7 @@ export function MNFIRFormComplete({ tenantId, mnContext, firFormId, draftData, i
         const dbFields = mapStoreToDatabaseFields(store.data);
         await silentSaveFIR.mutateAsync({ id: store.editingFirId, ...dbFields });
         toast.success("💾 Bozza salvata (nessun movimento di giacenza)");
+        void registraAnagraficheConAvviso(store.data as any, toast);
         window.dispatchEvent(new CustomEvent("dev-fir-saved", { detail: { firId: store.editingFirId } }));
       } catch (e: any) {
         toast.error("Errore salvataggio bozza: " + (e?.message || String(e)));
@@ -1066,6 +1067,7 @@ export function MNFIRFormComplete({ tenantId, mnContext, firFormId, draftData, i
         const dbFields = mapStoreToDatabaseFields(store.data);
         await silentSaveFIR.mutateAsync({ id: store.editingFirId, ...dbFields, status: "completato", completed_at: new Date().toISOString() } as any);
         useMNFIRStore.setState({ workflowStatus: 'chiuso' });
+        void registraAnagraficheConAvviso(store.data as any, toast);
         const result = await syncFirFinalToRegistryAndInventory({
           firId: store.editingFirId,
           impiantoId: impiantoId || null,
@@ -1146,14 +1148,7 @@ export function MNFIRFormComplete({ tenantId, mnContext, firFormId, draftData, i
       toast.success("Bozza salvata senza modificare registro o giacenze.");
       // Le aziende e le sedi scritte a mano finiscono subito in anagrafica:
       // non tocca registro, giacenze o dati storici.
-      try {
-        const esito = await registraAnagraficheFormulario(store.data as any);
-        const messaggio = descriviEsitoRegistrazione(esito);
-        if (messaggio) toast.success(messaggio);
-        if (esito.errori.length) toast.error(`Anagrafica: ${esito.errori.join(" · ")}`);
-      } catch (e: any) {
-        toast.error(`Anagrafica non aggiornata: ${e?.message || e}`);
-      }
+      await registraAnagraficheConAvviso(store.data as any, toast);
       return true;
 
     } catch (error: any) {
@@ -1274,6 +1269,9 @@ export function MNFIRFormComplete({ tenantId, mnContext, firFormId, draftData, i
       if (!activeFirId) throw new Error("Inserisci prima il numero FIR manuale");
       const dbFields = mapStoreToDatabaseFields(store.data);
       await silentSaveFIR.mutateAsync({ id: activeFirId, ...dbFields });
+      // Anche chi invia senza premere «Salva bozza» deve ritrovare in anagrafica
+      // ciò che ha scritto a mano; non blocca né ritarda l'invio al RENTRI.
+      void registraAnagraficheConAvviso(store.data as any, toast);
       const societaId = resolveSocietaId(activeTenantId, activeMnContext);
       // Il RENTRI accetta solo il payload strutturato (`dati_partenza`): i campi
       // "piatti" del formulario vengono convertiti qui.
