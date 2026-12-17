@@ -21,7 +21,7 @@ import { MNFIRFormComplete } from "@/components/fir/MNFIRFormComplete";
 import { NuovaFatturaDialog, type Riga } from "@/components/fatturazione/NuovaFatturaDialog";
 import { kgDestinoFir } from "@/lib/fatturaKgDestino";
 import { FatturaViewerDialog } from "@/components/fatturazione/FatturaViewerDialog";
-import { resolveWorkflowStatus } from "@/lib/firWorkflowStatus";
+import { resolveWorkflowStatus, hasRentriEmission } from "@/lib/firWorkflowStatus";
 import { ricercaFir } from "@/lib/rentriVpsApi";
 import { resolveSocietaId } from "@/services/rentriApi";
 import { FirDettaglioLettura } from "@/components/fir/FirDettaglioLettura";
@@ -314,6 +314,8 @@ export function DevFormulariList({
     const statoLocale = resolveWorkflowStatus(f.status, f.form_data);
     if (statoLocale !== "bozza") return statoLocale;
     if (confirmedFirNumbers.has(normalizeFir(f.numero_fir))) return "inviato";
+    // Il RENTRI ha già restituito il numero ufficiale: non è più una bozza.
+    if (hasRentriEmission(f.form_data)) return "inviato";
     return String(f.status ?? "").toLowerCase() === "inviato" ? "verifica" : "bozza";
   };
 

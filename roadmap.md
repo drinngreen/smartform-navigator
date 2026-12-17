@@ -107,3 +107,5 @@
 ## Stesso elenco formulari su tutti i PC (17/12/2026)
 - [x] Tutti gli elenchi formulari d'ufficio (Vista veloce, Impianto, Gestione FIR, Bozze, Cartacei, Coda reinvio, Centro App, Logistica) aggiornati subito e ogni minuto; stato RENTRI riletto ogni 5 minuti
 - [ ] Decisione utente: dicitura «Registrato sul RENTRI – partenza da firmare» al posto di «Bozza» per i formulari già registrati
+- [x] Stato mostrato: formulario registrato sul RENTRI mai «Bozza» (da firmare / in viaggio / accettato letti dal RENTRI, anche unità locale)
+- [ ] Errore invio «Conducente: scrivi nome e cognome» anche con dati compilati (segnalato 17/12 dalla scheda Bozze della Console RENTRI)

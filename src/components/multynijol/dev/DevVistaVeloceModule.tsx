@@ -11,12 +11,13 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Eye, CheckCircle, Pencil, Plus, RefreshCw, Loader2, Search, Zap, Printer } from "lucide-react";
 import { keepOpenOnDarkLemon } from "@/lib/dialogGuards";
-import { resolveWorkflowStatus } from "@/lib/firWorkflowStatus";
+import { resolveWorkflowStatus, hasRentriEmission } from "@/lib/firWorkflowStatus";
+import { RENTRI_UNITA_LOCALI } from "@/lib/rentriVpsApi";
 import { FirDettaglioLettura } from "@/components/fir/FirDettaglioLettura";
 import { ConfermaFormularioRegistro } from "@/components/rentri/ConfermaFormularioRegistro";
 import { MNFIRFormComplete } from "@/components/fir/MNFIRFormComplete";
 import { NuovoFirCartaceoBox } from "@/components/fir/NuovoFirCartaceoBox";
-import { pesoPartenzaLocale, pesoDestinoLocale, pesiDaRentri, normFirPesi, infoPesoDestino } from "@/lib/pesiFormulario";
+import { pesoPartenzaLocale, pesoDestinoLocale, pesiDaRentri, normFirPesi, infoPesoDestino, statoFormularioMostrato, ETICHETTE_STATO_FORMULARIO } from "@/lib/pesiFormulario";
 import { leggiTutteLePagineFormulari } from "@/lib/rentriFirIntermediario";
 
 const MULTY_TENANT_ID = "77ec9a3d-602e-438f-97bf-1c69abd8f691";
@@ -54,7 +55,7 @@ const fmtData = (v: unknown) => {
 };
 
 const fmtKg = (n: number | null) => (n == null ? "—" : `${n.toLocaleString("it-IT", { maximumFractionDigits: 2 })} kg`);
-const ETICHETTE: Record<string, string> = { bozza: "Bozza", verifica: "Verifica RENTRI", inviato: "Inviato al RENTRI", chiuso: "Chiuso" };
+const ETICHETTE: Record<string, string> = ETICHETTE_STATO_FORMULARIO;
 
 export function DevVistaVeloceModule() {
   const selezione = useSelezioneElenco();
@@ -108,36 +109,53 @@ export function DevVistaVeloceModule() {
     },
   });
 
-  // Pesi letti dal RENTRI (partenza e kg accettati), solo lettura, nessuna scrittura.
-  const { data: pesiRentri = new Map<string, { partenza: number | null; destino: number | null; stato: string | null }>(), isFetching: rentriFetching, refetch: rileggiRentri, error: rentriErr, isFetched: rentriFetched } = useQuery({
+  // Pesi e stato letti dal RENTRI, solo lettura, nessuna scrittura.
+  // Due letture per società: quella del soggetto (FIR come intermediario) e quella
+  // dell'unità locale (FIR emessi dall'impianto/conto proprio). La sola lettura del
+  // soggetto NON restituisce i FIR dell'unità locale (verificato sul RENTRI il 17/12/2026):
+  // per questo formulari già partiti o accettati comparivano come «Bozza / non inviato».
+  type PesoRentri = { partenza: number | null; destino: number | null; stato: string | null };
+  const leggiRentri = async (dal: string) => {
+    const m = new Map<string, PesoRentri>();
+    const letture = await Promise.all(
+      ([["multy", MULTY_CF], ["niyol", NIYOL_CF]] as const).flatMap(([cliente, cfSogg]) => [
+        leggiTutteLePagineFormulari(cliente, `/formulari/v1.0?identificativo_soggetto=${cfSogg}&num_iscr_sito=${RENTRI_UNITA_LOCALI[cliente]}`, dal),
+        leggiTutteLePagineFormulari(cliente, `/formulari/v1.0?identificativo_soggetto=${cfSogg}`, dal),
+      ]),
+    );
+    if (letture.every((l) => !l.response?.success)) throw new Error(letture[0]?.response?.userMessage || letture[0]?.response?.error || "RENTRI non raggiungibile");
+    for (const { items } of letture) {
+      for (const it of items) {
+        const p = pesiDaRentri(it);
+        if (!p.numero) continue;
+        const old = m.get(p.numero);
+        m.set(p.numero, {
+          partenza: old?.partenza ?? p.partenza,
+          destino: old?.destino ?? p.destino,
+          stato: p.destino != null ? p.stato : old?.stato ?? p.stato,
+        });
+      }
+    }
+    return m;
+  };
+  // Lettura completa (dal 01/09) all'apertura e con «Rileggi».
+  const { data: pesiRentriStorico = new Map<string, PesoRentri>(), isFetching: rentriFetching, refetch: rileggiStorico, error: rentriErr, isFetched: rentriFetched } = useQuery({
     queryKey: ["vista-veloce-pesi-rentri"],
-    staleTime: 5 * 60 * 1000,
-    // Ogni PC rilegge il RENTRI da solo: lo stato (partito, in arrivo, chiuso)
-    // deve essere uguale in tutti gli uffici senza premere «Rileggi».
+    staleTime: 30 * 60 * 1000,
+    retry: false,
+    queryFn: () => leggiRentri("2026-09-01"),
+  });
+  // Ultimi 10 giorni riletti da soli ogni 5 minuti: lo stato (partito, accettato)
+  // resta uguale in tutti gli uffici senza premere «Rileggi», con poche chiamate.
+  const { data: pesiRentriRecenti = new Map<string, PesoRentri>(), refetch: rileggiRecenti } = useQuery({
+    queryKey: ["vista-veloce-pesi-rentri-recenti"],
+    staleTime: 4 * 60 * 1000,
     refetchInterval: 5 * 60 * 1000,
     retry: false,
-    queryFn: async () => {
-      const m = new Map<string, { partenza: number | null; destino: number | null; stato: string | null }>();
-      const letture = await Promise.all(
-        ([["multy", MULTY_CF], ["niyol", NIYOL_CF]] as const).map(([cliente, cfSogg]) =>
-          leggiTutteLePagineFormulari(cliente, `/formulari/v1.0?identificativo_soggetto=${cfSogg}`, "2026-09-01"),
-        ),
-      );
-      for (const { items } of letture) {
-        for (const it of items) {
-          const p = pesiDaRentri(it);
-          if (!p.numero) continue;
-          const old = m.get(p.numero);
-          m.set(p.numero, {
-            partenza: old?.partenza ?? p.partenza,
-            destino: old?.destino ?? p.destino,
-            stato: old?.stato ?? p.stato,
-          });
-        }
-      }
-      return m;
-    },
+    queryFn: () => leggiRentri(new Date(Date.now() - 10 * 86400000).toISOString().slice(0, 10)),
   });
+  const pesiRentri = useMemo(() => new Map<string, PesoRentri>([...pesiRentriStorico, ...pesiRentriRecenti]), [pesiRentriStorico, pesiRentriRecenti]);
+  const rileggiRentri = () => { void rileggiStorico(); void rileggiRecenti(); };
 
   // Ogni salvataggio fatto da un altro PC aggiorna subito l'elenco.
   useFormulariInTempoReale(() => { void qc.invalidateQueries({ queryKey: ["vista-veloce-formulari"] }); });
@@ -150,7 +168,13 @@ export function DevVistaVeloceModule() {
         return {
           form: f,
           tipo: classificaFormulario(f),
-          stato: resolveWorkflowStatus(f.status, fd) as string,
+          stato: statoFormularioMostrato({
+            statoLocale: resolveWorkflowStatus(f.status, fd),
+            registratoRentri: hasRentriEmission(fd),
+            statoRentri: pesiRentri.get(normFirPesi(f.numero_fir))?.stato,
+            inRentri: pesiRentri.has(normFirPesi(f.numero_fir)),
+            rentriLetto: rentriFetched && !rentriErr,
+          }) as string,
           cartaceo: fd.formato_fir === "cartaceo",
           cer: String(first(f.codice_eer, fd.cer, fd.codice_eer) ?? "—"),
           produttore: String(first(f.produttore_denominazione, fd.produttore_denominazione) ?? "—"),
@@ -170,6 +194,7 @@ export function DevVistaVeloceModule() {
               infoDestino: infoPesoDestino({
                 pesoDestino: rr?.destino ?? dLoc,
                 inRentri: rr != null,
+                registratoRentri: hasRentriEmission(fd),
                 statoRentri: rr?.stato,
                 cartaceo: fd.formato_fir === "cartaceo",
                 inRegistro: pesiRegistro.chiavi.has(k),
@@ -183,7 +208,7 @@ export function DevVistaVeloceModule() {
       .filter((r) => filtro === "tutti" || r.tipo === filtro)
       .filter((r) => !q || [r.form.numero_fir, r.cer, r.produttore, r.destinatario, TIPI[r.tipo].label].join(" ").toLowerCase().includes(q))
       .sort((a, b) => String(b.data ?? "").localeCompare(String(a.data ?? "")));
-  }, [forms, filtro, search, pesiRegistro, pesiRentri]);
+  }, [forms, filtro, search, pesiRegistro, pesiRentri, rentriFetched, rentriErr]);
 
   const conteggi = useMemo(() => {
     const c: Record<string, number> = {};
@@ -240,7 +265,7 @@ export function DevVistaVeloceModule() {
       {rentriFetching && <p className="text-xs text-muted-foreground">Sto leggendo i pesi dal RENTRI…</p>}
       {rentriErr && <p className="text-xs text-destructive">Pesi RENTRI non letti: {(rentriErr as Error).message}. Sono mostrati i pesi salvati nel programma.</p>}
       <p className="text-xs text-muted-foreground">
-        Se i kg a destino mancano: <strong>non inviato</strong> = bozza mai partita, <strong>non registrato</strong> = FIR cartaceo da scrivere nel registro, <strong>in arrivo</strong> = partito, il destinatario non ha ancora accettato, <strong>accettato in parte</strong> = il RENTRI riporta un'accettazione parziale, <strong>senza kg accettati</strong> = viaggio chiuso sul RENTRI senza peso comunicato, <strong>annullato</strong> = il RENTRI lo riporta annullato, <strong>nel registro, senza peso</strong> = già registrato ma i kg a destino non sono stati scritti, <strong>non verificato</strong> = il RENTRI non è ancora stato letto. Passa il mouse sulla scritta per il dettaglio.
+        Se i kg a destino mancano: <strong>non inviato</strong> = bozza mai inviata al RENTRI, <strong>partenza da firmare</strong> = già inviato al RENTRI, manca la firma di partenza, <strong>non registrato</strong> = FIR cartaceo da scrivere nel registro, <strong>in arrivo</strong> = partito, il destinatario non ha ancora accettato, <strong>accettato in parte</strong> = il RENTRI riporta un'accettazione parziale, <strong>senza kg accettati</strong> = viaggio chiuso sul RENTRI senza peso comunicato, <strong>annullato</strong> = il RENTRI lo riporta annullato, <strong>nel registro, senza peso</strong> = già registrato ma i kg a destino non sono stati scritti, <strong>non verificato</strong> = il RENTRI non è ancora stato letto. Passa il mouse sulla scritta per il dettaglio.
       </p>
       <div className="overflow-x-auto rounded-xl border border-border/30">
         <table className="w-full text-sm">
@@ -255,7 +280,7 @@ export function DevVistaVeloceModule() {
               <tr key={r.form.id} className={`cursor-pointer border-t border-border/10 ${r.confermato ? "bg-blue-500/15 hover:bg-blue-500/25 border-l-4 border-l-blue-400" : "hover:bg-muted/20"}`} {...selezione.propsVoce(String(r.form.id), () => setAperto({ form: r.form, modo: "vedi" }))}>
                 <td className="p-2"><Badge variant="outline" className={TIPI[r.tipo].cls}>{TIPI[r.tipo].label}</Badge>{r.cartaceo && <Badge variant="outline" className="ml-1">Cartaceo</Badge>}</td>
                 <td className="p-2 font-mono">{r.form.numero_fir || "—"}{r.confermato && <Badge className="ml-2 bg-blue-500/30 text-blue-100 border-blue-400/60 hover:bg-blue-500/30">Confermato</Badge>}</td>
-                <td className="p-2"><Badge variant={r.stato === "chiuso" ? "default" : "secondary"}>{ETICHETTE[r.stato] ?? r.stato}</Badge></td>
+                <td className="p-2"><Badge variant={r.stato === "chiuso" || r.stato === "accettato" ? "default" : "secondary"} className={r.stato === "bozza" ? "" : r.stato === "da_firmare" ? "bg-amber-500/25 text-amber-200" : r.stato === "in_viaggio" || r.stato === "inviato" ? "bg-cyan-500/25 text-cyan-200" : ""}>{ETICHETTE[r.stato] ?? r.stato}</Badge></td>
                 <td className="p-2 text-xs">{fmtData(r.data)}</td>
                 <td className="p-2 font-mono">{r.cer}</td>
                 <td className="p-2">{r.produttore}</td>

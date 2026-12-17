@@ -1,4 +1,4 @@
-import { resolveWorkflowStatus } from "@/lib/firWorkflowStatus";
+import { resolveWorkflowStatus, hasRentriEmission } from "@/lib/firWorkflowStatus";
 import { useParams, Navigate, useSearchParams } from "react-router-dom";
 import { useState, useEffect, useCallback } from "react";
 import { MNAdminLayout } from "@/components/multynijol/MNAdminLayout";
@@ -214,6 +214,8 @@ export default function MNFormulariPage() {
   const statoReale = (f: any) => {
     const stato = resolveWorkflowStatus(f.status, (f as any).form_data);
     if (stato !== "bozza") return stato;
+    // Il RENTRI ha già restituito il numero ufficiale: non è più una bozza.
+    if (hasRentriEmission((f as any).form_data)) return "inviato";
     return String(f.status ?? "").toLowerCase() === "inviato" ? "verifica" : "bozza";
   };
 

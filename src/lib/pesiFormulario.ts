@@ -55,6 +55,7 @@ export function pesiDaRentri(raw: any): {
 export type StatoPesoDestino =
   | "accettato"
   | "non_inviato"
+  | "da_firmare"
   | "cartaceo_non_registrato"
   | "in_arrivo"
   | "peso_non_comunicato"
@@ -82,6 +83,8 @@ export function infoPesoDestino(o: {
   inRegistro: boolean;
   /** false finché il RENTRI non ha risposto: senza questa lettura non si può affermare nulla. */
   rentriLetto: boolean;
+  /** true se il RENTRI ha già restituito il numero ufficiale (formulario registrato sul RENTRI). */
+  registratoRentri?: boolean;
 }): InfoPesoDestino {
   if (o.pesoDestino != null) {
     return { stato: "accettato", testo: "", nota: "Kg accettati dal destinatario." };
@@ -114,6 +117,13 @@ export function infoPesoDestino(o: {
       nota: `Il RENTRI riporta «${o.statoRentri}»: il destinatario ha accettato solo in parte. Apri il dettaglio del formulario per vedere i kg.`,
     };
   }
+  if (!o.inRentri && o.registratoRentri && !o.cartaceo) {
+    return {
+      stato: "da_firmare",
+      testo: "partenza da firmare",
+      nota: "Formulario già inviato e registrato sul RENTRI, ma non ancora emesso: manca la firma di partenza nell'app RENTRI.",
+    };
+  }
   if (!o.inRentri) {
     return o.cartaceo
       ? {
@@ -139,4 +149,45 @@ export function infoPesoDestino(o: {
     testo: "in arrivo",
     nota: "Formulario partito: il destinatario non ha ancora registrato l'accettazione.",
   };
+}
+
+
+/** Stato mostrato negli elenchi d'ufficio (solo visualizzazione, nessuna scrittura). */
+export type StatoFormularioMostrato = "bozza" | "inviato" | "da_firmare" | "in_viaggio" | "accettato" | "annullato" | "chiuso";
+
+export const ETICHETTE_STATO_FORMULARIO: Record<string, string> = {
+  bozza: "Bozza",
+  verifica: "Verifica RENTRI",
+  inviato: "Inviato al RENTRI",
+  da_firmare: "Inviato al RENTRI · da firmare",
+  in_viaggio: "In viaggio",
+  accettato: "Accettato a destino",
+  annullato: "Annullato",
+  chiuso: "Chiuso",
+};
+
+/**
+ * Un formulario è «Bozza» solo se il RENTRI non lo conosce. Se il RENTRI ha
+ * restituito il numero ufficiale è «Inviato»; lo stato letto ora dal RENTRI
+ * (emesso, accettato, annullato) ha sempre la precedenza su quello salvato.
+ */
+export function statoFormularioMostrato(o: {
+  statoLocale: "bozza" | "inviato" | "chiuso";
+  registratoRentri: boolean;
+  statoRentri?: string | null;
+  /** true se il formulario compare nell'elenco dei FIR emessi letto ora dal RENTRI. */
+  inRentri: boolean;
+  /** false se il RENTRI non ha risposto: in quel caso non si afferma che manca la firma. */
+  rentriLetto?: boolean;
+}): StatoFormularioMostrato {
+  if (o.statoLocale === "chiuso") return "chiuso";
+  if (o.inRentri) {
+    const s = String(o.statoRentri ?? "");
+    if (/ANNULL/i.test(s)) return "annullato";
+    if (/ACCETTAT|RESPINT|CHIUS|CONCLUS|COMPLETAT/i.test(s) && !/^InserimentoAccettazione/i.test(s)) return "accettato";
+    if (/^Firma(Produttore|Trasportatore)|^InserimentoTrasporto/i.test(s)) return "da_firmare";
+    return "in_viaggio";
+  }
+  if (o.registratoRentri) return o.statoLocale === "inviato" || o.rentriLetto === false ? "inviato" : "da_firmare";
+  return "bozza";
 }

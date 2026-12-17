@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { pesoPartenzaLocale, pesoDestinoLocale, pesiDaRentri, infoPesoDestino } from "./pesiFormulario";
+import { pesoPartenzaLocale, pesoDestinoLocale, pesiDaRentri, infoPesoDestino, statoFormularioMostrato } from "./pesiFormulario";
 
 describe("pesi formulario", () => {
   it("partenza letta anche da quantita_origine", () => {
@@ -68,5 +68,29 @@ describe("motivo del peso a destino mancante", () => {
     const i = infoPesoDestino({ pesoDestino: 530, inRentri: true, cartaceo: false, ...base });
     expect(i.stato).toBe("accettato");
     expect(i.testo).toBe("");
+  });
+});
+
+
+describe("Stato mostrato: un formulario registrato sul RENTRI non è mai «Bozza»", () => {
+  const b = { statoLocale: "bozza" as const };
+  it("mai inviato al RENTRI: bozza", () => {
+    expect(statoFormularioMostrato({ ...b, registratoRentri: false, inRentri: false })).toBe("bozza");
+  });
+  it("numero ufficiale ricevuto ma non ancora emesso: inviato, da firmare", () => {
+    expect(statoFormularioMostrato({ ...b, registratoRentri: true, inRentri: false, rentriLetto: true })).toBe("da_firmare");
+    expect(infoPesoDestino({ pesoDestino: null, inRentri: false, cartaceo: false, inRegistro: false, rentriLetto: true, registratoRentri: true }).testo).toBe("partenza da firmare");
+  });
+  it("RENTRI non letto: inviato, senza affermare che manca la firma", () => {
+    expect(statoFormularioMostrato({ ...b, registratoRentri: true, inRentri: false, rentriLetto: false })).toBe("inviato");
+  });
+  it("emesso sul RENTRI (InserimentoAccettazione): in viaggio", () => {
+    expect(statoFormularioMostrato({ ...b, registratoRentri: true, inRentri: true, statoRentri: "InserimentoAccettazione" })).toBe("in_viaggio");
+  });
+  it("accettato sul RENTRI anche se nel programma è ancora bozza", () => {
+    expect(statoFormularioMostrato({ ...b, registratoRentri: true, inRentri: true, statoRentri: "Accettato" })).toBe("accettato");
+  });
+  it("annullato sul RENTRI", () => {
+    expect(statoFormularioMostrato({ ...b, registratoRentri: true, inRentri: true, statoRentri: "Annullato" })).toBe("annullato");
   });
 });
