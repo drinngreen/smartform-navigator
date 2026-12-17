@@ -109,4 +109,4 @@
 - [ ] Decisione utente: dicitura «Registrato sul RENTRI – partenza da firmare» al posto di «Bozza» per i formulari già registrati
 - [x] Stato mostrato: formulario registrato sul RENTRI mai «Bozza» (da firmare / in viaggio / accettato letti dal RENTRI, anche unità locale)
 - [x] Errore invio «Conducente: scrivi nome e cognome» anche con dati compilati (segnalato 17/12 dalla scheda Bozze della Console RENTRI)
-- [ ] Scheda Bozze della Console RENTRI: manca il formulario La Rocca (FRVKM 001672 NZ), segnalato 17/12
+- [x] La Rocca (FRVKM 001672 NZ): non era partito per l'errore conducente; resta bozza da reinviare dall'utente (nessun invio fatto dall'assistente)
