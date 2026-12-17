@@ -345,7 +345,9 @@ function ImpiantoFormulari() {
       if (!cfg) throw new Error("Configurazione RENTRI Multy mancante");
       return await listIncomingXFir("multy", cfg.issuer, cfg.unitId);
     },
-    refetchInterval: 30000,
+    // Una lettura RENTRI ogni 2 minuti per PC (prima ogni 30 secondi): il RENTRI limita le richieste.
+    refetchInterval: 120_000,
+    refetchOnWindowFocus: false,
   });
 
   const MULTY_CF = "12347770013";

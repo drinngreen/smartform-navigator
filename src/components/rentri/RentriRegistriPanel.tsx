@@ -232,7 +232,12 @@ export function RentriRegistriPanel({ registroIniziale }: { registroIniziale?: V
    */
   const { data: registrati, isFetching: isFetchingRentri } = useQuery({
     queryKey: ["rentri-registro-movimenti", vista],
-    staleTime: 5 * 60 * 1000,
+    // Lettura pesante (centinaia di chiamate al RENTRI): vale 30 minuti e non riparte
+    // tornando sulla finestra; «Aggiorna» e ogni invio la rifanno subito.
+    staleTime: 30 * 60 * 1000,
+    gcTime: 60 * 60 * 1000,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
     queryFn: async () => {
       const mappa = new Map<RegistroId, { perFir: Map<string, EsitoTrasmissione>; perDati: Map<string, EsitoTrasmissione> }>();
       for (const c of cfgs) {
@@ -251,6 +256,14 @@ export function RentriRegistriPanel({ registroIniziale }: { registroIniziale?: V
     queryKey: ["rentri-archivio-invii", registroIds.join(",")],
     queryFn: () => leggiArchivioInvii(registroIds),
   });
+  // «Aggiorna» e ogni invio rileggono insieme elenco, stato letto dal RENTRI e archivio invii.
+  const aggiornaTutto = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["rentri-registro-movimenti"] }),
+      queryClient.invalidateQueries({ queryKey: ["rentri-archivio-invii"] }),
+    ]);
+    await refetch();
+  };
   const [archivioMostra, setArchivioMostra] = useState(200);
   const archivioKg = useMemo(() => (archivio ?? []).reduce((t, r) => t + Number(r.quantita_kg ?? 0), 0), [archivio]);
 
@@ -361,8 +374,7 @@ export function RentriRegistriPanel({ registroIniziale }: { registroIniziale?: V
       }
       setConferma(null);
       setSel(new Set());
-      await queryClient.invalidateQueries({ queryKey: ["rentri-registro-movimenti"] });
-      await refetch();
+      await aggiornaTutto();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Invio al RENTRI non riuscito.");
     } finally {
@@ -408,7 +420,7 @@ export function RentriRegistriPanel({ registroIniziale }: { registroIniziale?: V
         ))}
         <button
           type="button"
-          onClick={() => void refetch()}
+          onClick={() => void aggiornaTutto()}
           className="ml-auto flex items-center gap-2 rounded-lg bg-secondary px-3 py-2 text-xs font-semibold hover:bg-secondary/70"
         >
           {isFetching ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />} Aggiorna
