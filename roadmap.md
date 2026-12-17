@@ -103,3 +103,7 @@
 ## Preset punto 6 FIR 15/12/2026
 - [x] Nuovi formulari con Solido e Alla rinfusa, entrambi modificabili a tendina anche nel modulo alternativo; scelte salvate e storici invariati
 - [x] Prova a schermo sull'app autisti senza salvataggi; 301 test e 5/5 rotte superati
+
+## Stesso elenco formulari su tutti i PC (17/12/2026)
+- [x] Vista veloce: elenco aggiornato subito a ogni salvataggio da altri PC e comunque ogni minuto; stato RENTRI riletto da solo ogni 5 minuti
+- [ ] Decisione utente: dicitura «Registrato sul RENTRI – partenza da firmare» al posto di «Bozza» per i formulari già registrati

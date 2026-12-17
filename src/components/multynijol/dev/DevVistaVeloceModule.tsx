@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useSelezioneElenco } from "@/hooks/useSelezioneElenco";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/lib/supabaseClient";
@@ -65,8 +65,12 @@ export function DevVistaVeloceModule() {
   const [tipoNuovo, setTipoNuovo] = useState<TipoFormulario>("multy-impianto");
   const [formatoNuovo, setFormatoNuovo] = useState<"digitale" | "cartaceo">("digitale");
 
-  const { data: forms = [], isLoading, refetch, isFetching } = useQuery({
+  // L'elenco si rilegge da solo ogni minuto: più uffici lavorano insieme e i
+  // formulari creati o inviati da un altro PC devono comparire senza ricaricare.
+  const { data: forms = [], isLoading, refetch, isFetching, error: formsErr } = useQuery({
     queryKey: ["vista-veloce-formulari"],
+    refetchInterval: 60_000,
+    refetchIntervalInBackground: true,
     queryFn: async () => {
       const load = async (tid: string) => {
         const { data, error } = await supabase.functions.invoke("admin-user-manage", { body: { action: "list_fir_forms", tenant_id: tid } });
@@ -106,7 +110,10 @@ export function DevVistaVeloceModule() {
   // Pesi letti dal RENTRI (partenza e kg accettati), solo lettura, nessuna scrittura.
   const { data: pesiRentri = new Map<string, { partenza: number | null; destino: number | null; stato: string | null }>(), isFetching: rentriFetching, refetch: rileggiRentri, error: rentriErr, isFetched: rentriFetched } = useQuery({
     queryKey: ["vista-veloce-pesi-rentri"],
-    staleTime: 15 * 60 * 1000,
+    staleTime: 5 * 60 * 1000,
+    // Ogni PC rilegge il RENTRI da solo: lo stato (partito, in arrivo, chiuso)
+    // deve essere uguale in tutti gli uffici senza premere «Rileggi».
+    refetchInterval: 5 * 60 * 1000,
     retry: false,
     queryFn: async () => {
       const m = new Map<string, { partenza: number | null; destino: number | null; stato: string | null }>();
@@ -130,6 +137,23 @@ export function DevVistaVeloceModule() {
       return m;
     },
   });
+
+  // Ogni salvataggio fatto da un altro PC aggiorna subito l'elenco (oltre alla
+  // rilettura al minuto, che copre un collegamento caduto).
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const channel = supabase
+      .channel(`vista-veloce-formulari-${Math.random().toString(36).slice(2)}`)
+      .on("postgres_changes", { event: "*", schema: "public", table: "fir_forms" }, () => {
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(() => { void qc.invalidateQueries({ queryKey: ["vista-veloce-formulari"] }); }, 1500);
+      })
+      .subscribe();
+    return () => {
+      if (timer) clearTimeout(timer);
+      void supabase.removeChannel(channel);
+    };
+  }, [qc]);
 
   const righe = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -238,7 +262,8 @@ export function DevVistaVeloceModule() {
           </thead>
           <tbody>
             {isLoading && <tr><td colSpan={10} className="p-6 text-center"><Loader2 className="mx-auto h-5 w-5 animate-spin" /></td></tr>}
-            {!isLoading && righe.length === 0 && <tr><td colSpan={10} className="p-6 text-center text-muted-foreground">Nessun formulario</td></tr>}
+            {!isLoading && formsErr && <tr><td colSpan={10} className="p-6 text-center font-semibold text-destructive">Elenco formulari non caricato: {(formsErr as Error).message}. Premi Aggiorna per riprovare.</td></tr>}
+            {!isLoading && !formsErr && righe.length === 0 && <tr><td colSpan={10} className="p-6 text-center text-muted-foreground">Nessun formulario</td></tr>}
             {righe.map((r) => (
               <tr key={r.form.id} className={`cursor-pointer border-t border-border/10 ${r.confermato ? "bg-blue-500/15 hover:bg-blue-500/25 border-l-4 border-l-blue-400" : "hover:bg-muted/20"}`} {...selezione.propsVoce(String(r.form.id), () => setAperto({ form: r.form, modo: "vedi" }))}>
                 <td className="p-2"><Badge variant="outline" className={TIPI[r.tipo].cls}>{TIPI[r.tipo].label}</Badge>{r.cartaceo && <Badge variant="outline" className="ml-1">Cartaceo</Badge>}</td>
