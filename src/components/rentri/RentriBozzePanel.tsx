@@ -6,7 +6,8 @@ import { type RentriCliente } from "@/lib/rentriVpsApi";
 import { inviaFirmaRentri } from "@/services/rentriApi";
 import { MNFIRFormComplete } from "@/components/fir/MNFIRFormComplete";
 import { syncFirFinalToRegistryAndInventory } from "@/lib/firFinalSync";
-import { mapFormToRentriPayload } from "@/lib/rentriFormMapper";
+import { payloadRentriDaBozza } from "@/lib/rentriPayloadDaBozza";
+import { hasRentriEmission } from "@/lib/firWorkflowStatus";
 import { CheckCircle2, FileText, Loader2, PenLine, RefreshCw, Search, Send, X } from "lucide-react";
 
 
@@ -82,7 +83,8 @@ export function RentriBozzePanel({ cliente, societaId, tenantId, mnContext, onPo
           .limit(500),
         supabase.from("profiles").select("id, user_id, nome, cognome").limit(1000),
       ]);
-      setDrafts((forms ?? []) as any);
+      // Un formulario già registrato sul RENTRI non è più una bozza.
+      setDrafts(((forms ?? []) as any[]).filter((f) => !hasRentriEmission(f.form_data)) as any);
       setPool((poolRows ?? []) as any);
       const map: Record<string, string> = {};
       for (const u of (profs ?? []) as any[]) {
@@ -213,32 +215,21 @@ export function RentriBozzePanel({ cliente, societaId, tenantId, mnContext, onPo
     if (!window.confirm(`Inviare a RENTRI il formulario ${d.numero_fir}? L'operazione è definitiva.`)) return;
     setBusyId(d.id);
     try {
-      // Payload strutturato richiesto dal RENTRI, costruito come dal formulario
-      // completo; la validazione pre-invio blocca l'invio e elenca in italiano
-      // tutto ciò che manca o non è conforme.
-      const extra = (d as unknown as { form_data?: Record<string, unknown> }).form_data ?? {};
-      const formData: Record<string, string | boolean> = {};
-      for (const [k, v] of Object.entries(extra)) {
-        if (typeof v === "string" || typeof v === "boolean") formData[k] = v;
+      // Stessi dati e stesso convertitore del formulario standard: la bozza
+      // viene riletta per intero dal database (conducente, targa, data e ora,
+      // cantiere, autorizzazioni…). Prima questa scheda usava il convertitore
+      // del modulo alternativo, che non trova quei campi e rifiutava l'invio
+      // con «Conducente: scrivi nome e cognome» anche a formulario completo.
+      const { data: riga, error: errRiga } = await supabase.from("fir_forms").select("*").eq("id", d.id).maybeSingle();
+      if (errRiga || !riga) throw new Error("Bozza non trovata: aggiorna l'elenco e riprova");
+      const extra = ((riga as any).form_data ?? {}) as Record<string, any>;
+      if (hasRentriEmission(extra)) {
+        toast.info(`Il formulario ${d.numero_fir} risulta già inviato al RENTRI`);
+        await load();
+        return;
       }
-      Object.assign(formData, {
-        numero_fir: d.numero_fir,
-        denominazione_produttore: d.produttore_denominazione ?? "",
-        codice_fiscale_produttore: d.produttore_codice_fiscale ?? "",
-        unita_locale_produttore: d.produttore_indirizzo ?? "",
-        denominazione_destinatario: d.destinatario_denominazione ?? "",
-        codice_fiscale_destinatario: d.destinatario_codice_fiscale ?? "",
-        unita_locale_destinatario: d.destinatario_indirizzo ?? "",
-        denominazione_trasportatore: d.trasportatore_denominazione ?? "",
-        codice_fiscale_trasportatore: d.trasportatore_codice_fiscale ?? "",
-        numero_iscrizione_albo_trasportatore: d.trasportatore_iscrizione_albo ?? "",
-        codice_eer: d.codice_eer ?? "",
-        descrizione_rifiuto: d.descrizione_rifiuto ?? "",
-        stato_fisico: d.stato_fisico ?? "",
-        quantita: String(d.quantita ?? ""),
-        litri: d.unita_misura === "lt" ? "1" : "",
-      });
-      const payload = await mapFormToRentriPayload(cliente, formData);
+      if (extra.formato_fir === "cartaceo") throw new Error("Formulario cartaceo: nessun invio al RENTRI");
+      const payload = await payloadRentriDaBozza(cliente, riga as any);
       // Passa sempre dal servizio canonico: il solo HTTP 202 o la presenza del
       // numero sul RENTRI non certificano la firma di partenza.
       const res = await inviaFirmaRentri({ societaId: cliente, payloadFir: payload });
@@ -247,14 +238,29 @@ export function RentriBozzePanel({ cliente, societaId, tenantId, mnContext, onPo
         toast.error("Partenza non confermata dal RENTRI: manca l’identificativo ufficiale. Il FIR resta in bozza.");
         return;
       }
+      const partenzaConfermata = (res as any).gia_partito === true;
+      const diario = Array.isArray(extra.diario) ? extra.diario : [];
       await supabase
         .from("fir_forms")
         .update({
-          status: "inviato",
-          submitted_at: new Date().toISOString(),
-          form_data: { ...extra, rentri_fir_id: identificativoUfficiale },
+          ...(partenzaConfermata ? { status: "inviato", submitted_at: new Date().toISOString() } : {}),
+          form_data: {
+            ...extra,
+            diario: [...diario, {
+              autore: "ufficio",
+              azione: partenzaConfermata
+                ? "partenza confermata dal RENTRI"
+                : "formulario registrato sul RENTRI: partenza ancora da firmare",
+              ora: new Date().toISOString(),
+            }],
+            rentri_fir_id: identificativoUfficiale,
+            rentri_retry_pending: false,
+            rentri_retry_since: null,
+          },
         } as never)
         .eq("id", d.id);
+      if ((res as any).trasporto_errore) toast.warning(`Dati di trasporto non acquisiti dal RENTRI: ${(res as any).trasporto_errore}`);
+      if (!partenzaConfermata) toast.warning("Formulario registrato sul RENTRI. La partenza NON è ancora firmata: completa la firma nell'app RENTRI.");
       toast.success(`Formulario ${d.numero_fir} inviato a RENTRI`);
       await load();
       onPoolChanged?.();

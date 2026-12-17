@@ -32,3 +32,4 @@
 - verify.mjs consumes the fresh platform build result, falling back to oj typecheck only when absent or stale, and caps Vitest at two workers. Why: this environment requires its supported compiler and bounded memory usage.
 
 - Office FIR lists stay identical across PCs through useFormulariInTempoReale (debounced fir_forms realtime plus a one-minute reread); refreshes are silent and pause while a form is being edited. Why: several offices work at once and a stale list made sent FIRs look like drafts.
+- FIR sends outside the open form (Console Bozze, retry queue) build the payload with payloadRentriDaBozza from the saved row; a draft with form_data.rentri_fir_id is shown as sent (statoFormularioMostrato), never as Bozza, and Vista veloce reads RENTRI both subject-wide and per unit site. Why: the alternative-module mapper missed driver/plate fields, and the subject-only read omits the unit site's own FIRs.

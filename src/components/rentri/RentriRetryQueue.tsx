@@ -1,3 +1,4 @@
+import { payloadRentriDaBozza } from "@/lib/rentriPayloadDaBozza";
 import { useFormulariInTempoReale } from "@/hooks/useFormulariInTempoReale";
 import { useCallback, useEffect, useState } from "react";
 import { supabase } from "@/lib/supabaseClient";
@@ -69,16 +70,23 @@ export function RentriRetryQueue({ societaId }: RentriRetryQueueProps) {
   useFormulariInTempoReale(() => { if (!sending) void load(true); });
 
   const retryOne = async (row: PendingFir): Promise<boolean> => {
-    const payload = { ...(row.form_data ?? {}), numero_fir: row.numero_fir };
+    // Stessi dati e stesso convertitore del formulario standard, riletti dalla
+    // bozza salvata: il RENTRI accetta solo il payload strutturato.
+    const { data: riga, error } = await supabase.from("fir_forms").select("*").eq("id", row.id).maybeSingle();
+    if (error || !riga) throw new Error("Bozza non trovata");
+    const fd = ((riga as any).form_data ?? {}) as Record<string, any>;
+    const payload = await payloadRentriDaBozza(societaId as any, riga as any);
     const result = await inviaFirmaRentri({ societaId, payloadFir: payload });
     const numero = String(result.numero_fir || "").trim();
     if (!numero) throw new Error("Partenza non confermata dal RENTRI: manca l’identificativo ufficiale");
+    // «Inviato» nel database solo se il RENTRI conferma la partenza; altrimenti
+    // resta registrato con il numero ufficiale, in attesa della firma.
+    const partenzaConfermata = (result as any).gia_partito === true;
     await supabase
       .from("fir_forms")
       .update({
-        status: "inviato",
-        submitted_at: new Date().toISOString(),
-        form_data: { ...(row.form_data ?? {}), rentri_retry_pending: false, rentri_retry_since: null, rentri_fir_id: result.firId ?? numero },
+        ...(partenzaConfermata ? { status: "inviato", submitted_at: new Date().toISOString() } : {}),
+        form_data: { ...fd, rentri_retry_pending: false, rentri_retry_since: null, rentri_fir_id: result.firId ?? numero },
       } as never)
       .eq("id", row.id);
     toast.success(`FIR ${numero || row.id.slice(0, 8)} inviato a RENTRI`);
