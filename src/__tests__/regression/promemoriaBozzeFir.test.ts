@@ -48,3 +48,16 @@ describe("promemoria FIR in bozza (blocco pagina del 17/12/2026)", () => {
     expect(prenotaControlloPromemoria("u1", t0 + PAUSA_PROMEMORIA_MS, storage)).toBe(true);
   });
 });
+
+import { stessoUtente } from "@/hooks/useAuth";
+
+describe("rinnovo della sessione", () => {
+  it("lo stesso utente con dati invariati non fa ripartire le letture", () => {
+    const u = { id: "u1", updated_at: "2026-12-17T10:00:00Z", email: "a@b.it" };
+    expect(stessoUtente(u, { ...u })).toBe(true);
+    expect(stessoUtente(u, { ...u, updated_at: "2026-12-17T11:00:00Z" })).toBe(false);
+    expect(stessoUtente(u, { ...u, id: "u2" })).toBe(false);
+    expect(stessoUtente(u, null)).toBe(false);
+    expect(stessoUtente(null, null)).toBe(true);
+  });
+});

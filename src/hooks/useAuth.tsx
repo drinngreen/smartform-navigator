@@ -2,6 +2,15 @@ import { createContext, useContext, useEffect, useState, ReactNode } from "react
 import { User, Session } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabaseClient";
 
+/** True se l'utente è lo stesso e i suoi dati non sono cambiati. */
+export function stessoUtente(
+  a: { id: string; updated_at?: string; email?: string } | null,
+  b: { id: string; updated_at?: string; email?: string } | null,
+): boolean {
+  if (!a || !b) return a === b;
+  return a.id === b.id && a.updated_at === b.updated_at && a.email === b.email;
+}
+
 export type AppRole = "admin" | "user";
 
 interface Profile {
@@ -186,7 +195,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       (_event, session) => {
         if (!mounted) return;
         setSession(session);
-        setUser(session?.user ?? null);
+        // Il rinnovo della sessione consegna ogni volta un nuovo oggetto utente identico:
+        // tenere quello di prima evita che tutte le schermate rileggano i dati da capo.
+        setUser((prev) => stessoUtente(prev, session?.user ?? null) ? prev : session?.user ?? null);
 
         if (!session?.user) {
           loadedSessionKey = null;
