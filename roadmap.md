@@ -110,3 +110,6 @@
 - [x] Stato mostrato: formulario registrato sul RENTRI mai «Bozza» (da firmare / in viaggio / accettato letti dal RENTRI, anche unità locale)
 - [x] Errore invio «Conducente: scrivi nome e cognome» anche con dati compilati (segnalato 17/12 dalla scheda Bozze della Console RENTRI)
 - [x] La Rocca (FRVKM 001672 NZ): non era partito per l'errore conducente; resta bozza da reinviare dall'utente (nessun invio fatto dall'assistente)
+
+## Troppe letture RENTRI dalla Vista veloce (17/12/2026)
+- [x] Lettura storica RENTRI al massimo ogni 6 ore per PC (o con «Rileggi»), ultimi 7 giorni ogni 15 minuti: il 17/12 fra le 11 e le 12 le letture erano 1.593/ora con 31 rifiuti «troppe richieste»

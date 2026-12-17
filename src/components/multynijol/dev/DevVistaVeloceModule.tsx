@@ -57,6 +57,21 @@ const fmtData = (v: unknown) => {
 const fmtKg = (n: number | null) => (n == null ? "—" : `${n.toLocaleString("it-IT", { maximumFractionDigits: 2 })} kg`);
 const ETICHETTE: Record<string, string> = ETICHETTE_STATO_FORMULARIO;
 
+// Lettura storica RENTRI tenuta nel browser: evita di rifare centinaia di chiamate a ogni apertura.
+const STORICO_RENTRI_CHIAVE = "vista-veloce-rentri-storico-v1";
+export const STORICO_RENTRI_VALIDITA_MS = 6 * 60 * 60 * 1000;
+function leggiStoricoSalvato<T>(): { dati: Map<string, T>; lettoIl: number } | undefined {
+  try {
+    const raw = JSON.parse(localStorage.getItem(STORICO_RENTRI_CHIAVE) || "null");
+    if (!raw || !Array.isArray(raw.righe) || typeof raw.lettoIl !== "number") return undefined;
+    if (Date.now() - raw.lettoIl > STORICO_RENTRI_VALIDITA_MS) return undefined;
+    return { dati: new Map<string, T>(raw.righe), lettoIl: raw.lettoIl };
+  } catch { return undefined; }
+}
+function salvaStorico(m: Map<string, unknown>) {
+  try { localStorage.setItem(STORICO_RENTRI_CHIAVE, JSON.stringify({ lettoIl: Date.now(), righe: [...m] })); } catch { /* spazio pieno: si rilegge */ }
+}
+
 export function DevVistaVeloceModule() {
   const selezione = useSelezioneElenco();
   const qc = useQueryClient();
@@ -138,21 +153,32 @@ export function DevVistaVeloceModule() {
     }
     return m;
   };
-  // Lettura completa (dal 01/09) all'apertura e con «Rileggi».
+  // Lettura completa (dal 01/09): costa centinaia di chiamate al RENTRI, quindi si fa
+  // al massimo una volta ogni 6 ore per PC (risultato tenuto nel browser) o con «Rileggi».
+  // Il 17/12/2026 la rilettura a ogni apertura ha fatto rispondere il RENTRI «troppe richieste» (429).
+  const storicoSalvato = useMemo(() => leggiStoricoSalvato<PesoRentri>(), []);
   const { data: pesiRentriStorico = new Map<string, PesoRentri>(), isFetching: rentriFetching, refetch: rileggiStorico, error: rentriErr, isFetched: rentriFetched } = useQuery({
     queryKey: ["vista-veloce-pesi-rentri"],
-    staleTime: 30 * 60 * 1000,
+    staleTime: STORICO_RENTRI_VALIDITA_MS,
+    gcTime: Infinity,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
     retry: false,
-    queryFn: () => leggiRentri("2026-09-01"),
+    initialData: storicoSalvato?.dati,
+    initialDataUpdatedAt: storicoSalvato?.lettoIl,
+    queryFn: async () => { const m = await leggiRentri("2026-09-01"); salvaStorico(m); return m; },
   });
-  // Ultimi 10 giorni riletti da soli ogni 5 minuti: lo stato (partito, accettato)
-  // resta uguale in tutti gli uffici senza premere «Rileggi», con poche chiamate.
+  // Ultimi 7 giorni riletti da soli ogni 15 minuti, solo con la pagina in primo piano:
+  // lo stato (partito, accettato) resta allineato fra gli uffici con poche chiamate.
   const { data: pesiRentriRecenti = new Map<string, PesoRentri>(), refetch: rileggiRecenti } = useQuery({
     queryKey: ["vista-veloce-pesi-rentri-recenti"],
-    staleTime: 4 * 60 * 1000,
-    refetchInterval: 5 * 60 * 1000,
+    staleTime: 14 * 60 * 1000,
+    gcTime: 60 * 60 * 1000,
+    refetchInterval: 15 * 60 * 1000,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
     retry: false,
-    queryFn: () => leggiRentri(new Date(Date.now() - 10 * 86400000).toISOString().slice(0, 10)),
+    queryFn: () => leggiRentri(new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10)),
   });
   const pesiRentri = useMemo(() => new Map<string, PesoRentri>([...pesiRentriStorico, ...pesiRentriRecenti]), [pesiRentriStorico, pesiRentriRecenti]);
   const rileggiRentri = () => { void rileggiStorico(); void rileggiRecenti(); };
