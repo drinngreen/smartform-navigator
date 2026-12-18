@@ -1488,6 +1488,8 @@ export function MNFIRFormComplete({ tenantId, mnContext, firFormId, draftData, i
         cliente: printCliente(),
         blank,
         qrDataUrl: blank ? undefined : qrCodeData,
+        allowWithoutQr: d.formatoFir === "cartaceo",
+        onMissingQr: () => toast.warning("Stampa senza QR RENTRI: vidimazione non verificata. Questa stampa non certifica la validità del documento di viaggio.", { duration: 12000 }),
       });
       if (!ok) { toast.error("Consenti i popup per stampare il formulario"); return; }
       toast.success(blank ? "Modulo vuoto pronto per la stampa" : "Modulo ufficiale pronto per la stampa");

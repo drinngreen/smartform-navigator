@@ -117,3 +117,9 @@
 
 ## Sospensione tentativi RENTRI Multy (17/12/2026)
 - [x] Fermato ogni inoltro Multy senza ripartenza dopo 15 minuti; Niyol e dati operativi invariati. Servizio distribuito, 21 prove isolate superate e due richieste al servizio attivo fermate prima del RENTRI (sent_to_bridge=false).
+
+## Stampa cartacei e indicatore bridge 18/12/2026
+- [x] Stampare i cartacei senza QR se RENTRI non lo restituisce, con QR quando disponibile; test senza dati reali.
+- [x] Distinguere pallino rete bridge dalla sospensione Multy, senza riaprire i tentativi RENTRI.
+- [x] Verifica generale e controllo browser senza scritture operative: 332 test e 5/5 rotte OK.
+- [x] Rendere la tendina delle bozze visibile anche nella scelta cartaceo della scheda Nuovo aperta dall'utente; verifica autenticata completata.

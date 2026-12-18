@@ -206,6 +206,8 @@ export interface PrintDecorationOptions {
   extraAnnotazioni?: string;
   /** Numero di pagina del modulo ufficiale (1, 2 o 3). Default 1. */
   page?: number;
+  /** Una stampa senza QR non attesta la vidimazione. */
+  omitVidimazione?: boolean;
 }
 
 /**
@@ -239,7 +241,9 @@ export function buildPageDecorationsHtml(opts: PrintDecorationOptions): string {
   const { numeroFir, cliente, qrDataUrl, producedAt, extraAnnotazioni } = opts;
   if (!numeroFir) return "";
   const g = PAGE_GEOMETRY[opts.page ?? 1] ?? PAGE_GEOMETRY[1];
-  const label = buildVidimazioneLabel(cliente, producedAt ?? new Date());
+  const label = opts.omitVidimazione
+    ? "Stampa senza QR RENTRI — vidimazione non verificata"
+    : buildVidimazioneLabel(cliente, producedAt ?? new Date());
 
   const numStyle =
     "display:flex;align-items:center;justify-content:center;font-family:'Courier New',monospace;font-weight:bold;font-size:3.6mm;letter-spacing:0.6mm;color:#12275c;white-space:nowrap;";

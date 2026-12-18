@@ -29,7 +29,7 @@ export const ETICHETTA_COLLEGAMENTO_RENTRI: Record<StatoCollegamentoRentri, stri
 
 export const COLORE_COLLEGAMENTO_RENTRI: Record<StatoCollegamentoRentri, string> = {
   online: "bg-green-400 animate-pulse",
-  sospeso: "bg-orange-400",
-  bloccato: "bg-orange-400",
+  sospeso: "bg-green-400",
+  bloccato: "bg-green-400",
   offline: "bg-red-500",
 };

@@ -77,6 +77,9 @@ export interface OfficialPrintOptions {
   blank?: boolean;
   /** QR ufficiale già recuperato dal RENTRI, per evitare una seconda lettura. */
   qrDataUrl?: string | null;
+  /** Solo cartacei: consente la stampa anche se RENTRI non restituisce il QR. */
+  allowWithoutQr?: boolean;
+  onMissingQr?: () => void;
 }
 
 /**
@@ -95,9 +98,10 @@ export async function printOfficialFir(options: OfficialPrintOptions): Promise<b
   const qrDataUrl = options.qrDataUrl || (numeroFir
     ? await resolveFirQrDataUrl(numeroFir, options.cliente)
     : null);
-  if (numeroFir && !qrDataUrl) {
+  if (numeroFir && !qrDataUrl && !options.allowWithoutQr) {
     throw new Error("QR ufficiale RENTRI non disponibile: stampa bloccata per evitare un formulario incompleto");
   }
+  if (numeroFir && !qrDataUrl) options.onMissingQr?.();
 
   const producedAt = new Date();
   const decorationsFor = (page: number) =>
@@ -107,6 +111,7 @@ export async function printOfficialFir(options: OfficialPrintOptions): Promise<b
       qrDataUrl,
       producedAt,
       page,
+      omitVidimazione: Boolean(options.allowWithoutQr && !qrDataUrl),
     });
 
   const pagesHtml = buildPagesHtml(fields, values as Record<string, string | boolean>, numeroFir, decorationsFor);

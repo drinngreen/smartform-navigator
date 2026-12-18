@@ -56,6 +56,8 @@ export function NuovoFirCartaceoBox({ tenantId, mnContext }: { tenantId: string;
         draft: riga as any,
         numeroFir: (riga as any).numero_fir,
         cliente: mnContext === "niyol" ? "niyol" : "multy",
+        allowWithoutQr: true,
+        onMissingQr: () => toast.warning("Stampa senza QR RENTRI: vidimazione non verificata. Questa stampa non certifica la validità del documento di viaggio.", { duration: 12000 }),
       });
       if (!ok) { toast.error("Consenti i popup per stampare il formulario"); return; }
       // Solo dopo la stampa il numero diventa cartaceo e non viene più proposto.
@@ -112,6 +114,7 @@ export function NuovoFirCartaceoBox({ tenantId, mnContext }: { tenantId: string;
         <p className="text-xs text-muted-foreground">
           Numeri mai inviati e mai comparsi in registri, movimenti o letture del RENTRI, dalla bozza più vecchia.
         </p>
+        <p className="text-xs text-muted-foreground">Stampa con QR ufficiale quando disponibile; senza QR se RENTRI non lo restituisce. Senza QR la vidimazione non è verificata.</p>
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <div className="min-w-[280px] flex-1 max-w-xl">

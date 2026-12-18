@@ -567,6 +567,8 @@ export default function MNRentriConsolePage() {
 
         <div className="flex flex-wrap items-center gap-3 p-4 rounded-xl bg-card/60 border border-border/30">
           <span
+            data-testid="bridge-network-indicator"
+            title="Il pallino indica la rete; il testo indica lo stato operativo RENTRI"
             className={`h-2.5 w-2.5 rounded-full ${
               statoBridge ? COLORE_COLLEGAMENTO_RENTRI[statoBridge] : "bg-yellow-400"
             }`}
@@ -1161,6 +1163,11 @@ export default function MNRentriConsolePage() {
               ))}
             </div>
             <div className="rounded-xl border border-border/30 bg-background/40 p-4">
+              <NuovoFirCartaceoBox
+                key={`cartaceo-${destFormulario}`}
+                tenantId={destinazioneAttiva.tenantId}
+                mnContext={destinazioneAttiva.mnContext}
+              />
               {vistaFormulario === "standard" ? (
                 <MNFIRFormComplete
                   key={`std-${destFormulario}`}
