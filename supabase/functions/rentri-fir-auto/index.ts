@@ -33,11 +33,11 @@ Deno.serve(async(req)=>{
   const parsed=bodySchema.safeParse(await req.json()); if(!parsed.success)return risposta({error:'Richiesta non valida'},400);
   const body=parsed.data; const iniziato=Date.now();
   const read=async(path:string)=>{
-   const bridge=Deno.env.get('RENTRI_BRIDGE_URL') || 'https://rentri-bridge.dragonrifiuti.space'; const bridgeKey=Deno.env.get('RENTRI_BRIDGE_KEY');
-   if(!bridge||!bridgeKey)throw new Error('Collegamento RENTRI non configurato');
-   const endpoint=bridge.replace(/\/+$/,'').replace(/\/invia-operazione$/,'')+'/invia-operazione';
-   const response=await fetch(endpoint,{method:'POST',headers:{'x-bridge-key':bridgeKey,'Content-Type':'application/json'},body:JSON.stringify({cliente:'multy',company:'MULTY',issuer:CF,tipo_operazione:'CUSTOM',rentri_method:'GET',rentri_path:path,codice_blocco:null,num_iscr_sito:UL,progressivo:null,registro_id:'RAH20NP7O40',identificativo:CF,payload:{},dati_inviati:{}}),signal:AbortSignal.timeout(45000)});
-   const data=await response.json(); if(response.status!==200||data?.success===false)throw new Error('Lettura RENTRI non riuscita: nessuna registrazione da questa risposta');
+   // Anche il controllo orario attraversa il proxy: ISSUER_SOSPESI non è aggirabile.
+   const response=await fetch(`${url}/functions/v1/rentri-vps-proxy`,{method:'POST',headers:{Authorization:`Bearer ${key}`,apikey:key,'Content-Type':'application/json'},body:JSON.stringify({cliente:'multy',tipo_operazione:'CUSTOM',rentri_method:'GET',rentri_path:path,payload:{}}),signal:AbortSignal.timeout(45000)});
+   const data=await response.json();
+   if(data?.data?.sospensione_manuale===true)throw new Error('RENTRI_SOSPESO_MANUALMENTE');
+   if(!response.ok||data?.success===false)throw new Error(data?.error||'Lettura RENTRI non riuscita: nessuna registrazione da questa risposta');
    return data?.data ?? data;
 
   };
@@ -82,5 +82,9 @@ Deno.serve(async(req)=>{
   }
   const {count,error}=await db.from('rentri_fir_auto_sync').select('*',{count:'exact',head:true}).in('stato',['attesa','errore']);if(error)throw error;
   return risposta({success:true,dry_run:body.dry_run,scoperti,risultati,rimanenti:count});
- }catch(e){console.error('[rentri-fir-auto]',e instanceof Error?e.message:'Errore');return risposta({success:false,error:e instanceof Error?e.message:'Controllo automatico non riuscito'},502);}
+ }catch(e){
+  const message=e instanceof Error?e.message:'Controllo automatico non riuscito';
+  if(message==='RENTRI_SOSPESO_MANUALMENTE')return risposta({success:false,status:423,error_code:'RENTRI_LOCKED',error:'Collegamento RENTRI Multy sospeso su richiesta. Nessun tentativo viene inoltrato; la ripresa richiede autorizzazione esplicita.',data:{rentri_locked:true,sospensione_manuale:true},sent_to_bridge:false},200);
+  console.error('[rentri-fir-auto]',message);return risposta({success:false,error:message},502);
+ }
 });

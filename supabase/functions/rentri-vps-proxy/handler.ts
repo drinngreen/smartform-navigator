@@ -631,12 +631,15 @@ export async function handleRentriProxy(req: Request, options: HandlerOptions = 
   // Applies to all Multy aliases, manual calls and scheduled calls, on every PC.
   const issuer = ISSUER_MAP[norm(candidates[0])];
   if ((options.issuerSospesi ?? ISSUER_SOSPESI).includes(issuer)) {
+    // La sospensione è un esito operativo previsto, non un guasto HTTP della funzione.
+    // Trasporto 200: il client legge lo stato RENTRI 423 nel corpo senza generare
+    // FunctionsHttpError, pagine bianche o falsi allarmi di runtime. Nessun inoltro.
     return json({
       success: false, status: 423, mode: "real", error_code: "RENTRI_LOCKED",
       error: "Collegamento RENTRI Multy sospeso su richiesta. Nessun tentativo viene inoltrato; la ripresa richiede autorizzazione esplicita, non avviene dopo 15 minuti.",
       data: { rentri_locked: true, in_pausa: true, sospensione_manuale: true },
       attempts: [], sent_to_bridge: false,
-    }, 423);
+    }, 200);
   }
 
   /* ── Pausa dopo un blocco del RENTRI: nessuna chiamata esterna ── */

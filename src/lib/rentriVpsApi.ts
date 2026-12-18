@@ -95,13 +95,18 @@ function normalizeRentriResponse(data: unknown): RentriVpsResponse {
     const success = Boolean(record.success);
     const status = Number(record.status ?? (record.rentri_offline ? 503 : success ? 200 : 0));
     const technical = typeof record.error === "string" ? sanitizeRentriMessage(record.error) : undefined;
+    const sospensioneManuale = nested?.sospensione_manuale === true;
 
     return {
       success,
       status,
       data: record.data ?? null,
       error: technical,
-      userMessage: success ? "Operazione completata." : rentriUserMessage(status, technical),
+      userMessage: success
+        ? "Operazione completata."
+        : sospensioneManuale
+          ? technical ?? "Collegamento RENTRI Multy sospeso su richiesta: nessun tentativo viene inoltrato."
+          : rentriUserMessage(status, technical),
       errorCode: (typeof record.error_code === "string"
         ? (record.error_code as RentriErrorCode)
         : rentriErrorCodeForStatus(status)),

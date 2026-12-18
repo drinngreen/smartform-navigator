@@ -335,7 +335,8 @@ Deno.test("sospensione Multy: nessun tentativo dopo 15 minuti, nessun bypass dal
         const res = await handleRentriProxy(makeReq({ ...GET_BLOCCHI, cliente, issuerSospesi: [] }),
           { fetchImpl: impl, bridgeUrl: BRIDGE, bridgeKey: KEY });
         const corpo = await res.json();
-        assertEquals(res.status, 423);
+        assertEquals(res.status, 200);
+        assertEquals(corpo.status, 423);
         assertEquals(corpo.sent_to_bridge, false);
         assertEquals(corpo.data.sospensione_manuale, true);
         assertEquals(corpo.retry_after_ms, undefined);

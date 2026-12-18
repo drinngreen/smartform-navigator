@@ -39,8 +39,9 @@ async function callRentriProxy(request: Record<string, unknown>): Promise<{ ok: 
     });
     const body = await resp.json().catch(() => null);
     const ok = resp.ok && body?.success !== false;
-    const message = body?.userMessage || body?.error || (ok ? "OK" : `HTTP ${resp.status}`);
-    return { ok, status: resp.status, body, message };
+    const status = typeof body?.status === "number" ? body.status : resp.status;
+    const message = body?.userMessage || body?.error || (ok ? "OK" : `HTTP ${status}`);
+    return { ok, status, body, message };
   } catch (e) {
     return { ok: false, status: 0, body: null, message: e instanceof Error ? e.message : "errore di rete verso il bridge RENTRI" };
   }

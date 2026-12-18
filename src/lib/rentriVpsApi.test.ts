@@ -78,6 +78,26 @@ describe("inviaOperazioneRentri — gestione errori", () => {
     expect(res.errorCode).toBe("INVALID_DATA");
   });
 
+  it("la sospensione manuale resta un avviso operativo, non un errore di pagina", async () => {
+    invoke.mockResolvedValue({
+      data: {
+        success: false,
+        status: 423,
+        error_code: "RENTRI_LOCKED",
+        error: "Collegamento RENTRI Multy sospeso su richiesta. Nessun tentativo viene inoltrato.",
+        data: { rentri_locked: true, sospensione_manuale: true },
+        sent_to_bridge: false,
+      },
+      error: null,
+    });
+    const res = await inviaOperazioneRentri(baseRequest);
+    expect(res.success).toBe(false);
+    expect(res.status).toBe(423);
+    expect(res.errorCode).toBe("RENTRI_LOCKED");
+    expect(res.userMessage).toMatch(/sospeso su richiesta/i);
+    expect(res.userMessage).not.toMatch(/attendere qualche minuto/i);
+  });
+
   it.each([
     [401, /Autorizzazione/i],
     [422, /non validi/i],
