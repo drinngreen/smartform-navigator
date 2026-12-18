@@ -5,7 +5,7 @@ vi.mock("@/lib/supabaseClient", () => ({
   supabase: { functions: { invoke: (...args: unknown[]) => invoke(...args) } },
 }));
 
-import { inviaOperazioneRentri, verificaConfigurazioneRentri } from "@/lib/rentriVpsApi";
+import { inviaOperazioneRentri, verificaConfigurazioneRentri, azzeraCodaRentri } from "@/lib/rentriVpsApi";
 
 function httpError(status: number, body: string, contentType = "application/json") {
   const err = new Error(`Edge Function returned a non-2xx status code`);
@@ -24,6 +24,9 @@ const baseRequest = {
 
 beforeEach(() => {
   invoke.mockReset();
+  // La coda e lo stop locale sono stato del modulo: ogni prova parte pulita
+  // (prima non esistevano; senza questo lo stop di una prova fermerebbe la successiva).
+  azzeraCodaRentri();
 });
 
 describe("inviaOperazioneRentri — gestione errori", () => {

@@ -8,6 +8,7 @@ import {
   canonicalizzaPath, chiaveSemantica, creaGateRest, finestraDuplicatoMs, retryAfterDaHeader,
   sha256Hex, stableStringify, ttlLetturaMs,
   type EsitoEntrata, type RentriGate,
+  // @ts-ignore Deno requires the .ts extension; the app typecheck (used by the isolated tests) does not allow it.
 } from "./gate.ts";
 
 export const corsHeaders = {

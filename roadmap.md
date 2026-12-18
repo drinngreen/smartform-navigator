@@ -124,3 +124,9 @@
 - [x] Verifica generale e controllo browser senza scritture operative: 332 test e 5/5 rotte OK.
 - [x] Rendere la tendina delle bozze visibile anche nella scelta cartaceo della scheda Nuovo aperta dall'utente; verifica autenticata completata.
 - [x] Correggere il timeout dello storico nella tendina cartacei usando il numero indicizzato, mantenendo l'esclusione dei numeri già utilizzati.
+
+## Stabilizzazione RENTRI 18/12/2026
+- [x] Controllo centrale nel database per ogni tentativo verso il RENTRI (migrazione 0023, funzioni distribuite); Multy resta sospesa
+- [ ] Verificare con un utente che ha fatto l'accesso che la console non risponda «Accesso richiesto» (in questa sessione non c'era un accesso di prova)
+- [ ] Ripristino Multy: solo dopo la conferma dal RENTRI, con la procedura in docs/RENTRI_GATE.md
+- [ ] Pulsante «ho verificato sul RENTRI, sblocca» per gli invii dall'esito incerto (oggi solo procedura amministrativa)
