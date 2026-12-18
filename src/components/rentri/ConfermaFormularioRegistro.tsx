@@ -137,8 +137,8 @@ function ConfermaAutomaticaFormulario({ numeroFir }: { numeroFir: string }) {
   const queryClient = useQueryClient();
   const { mutate, data, isPending, error } = useMutation({
     mutationKey: ["conferma-automatica-fir", numeroFir],
-    mutationFn: async () => {
-      const { data, error } = await supabase.functions.invoke("rentri-fir-auto", { body: { scan: false, numero_fir: numeroFir } });
+    mutationFn: async (automatico: boolean | void) => {
+      const { data, error } = await supabase.functions.invoke("rentri-fir-auto", { body: { scan: false, numero_fir: numeroFir, ...(automatico ? { automatico: true } : {}) } });
       if (error || !data?.success) throw new Error(data?.error || "Controllo automatico RENTRI non riuscito");
       return data.risultati?.[0];
     },
@@ -148,7 +148,7 @@ function ConfermaAutomaticaFormulario({ numeroFir }: { numeroFir: string }) {
   });
   useEffect(() => { mutate(); }, [numeroFir, mutate]);
   const finito = data?.stato === "registrato" || data?.stato === "escluso";
-  useEffect(() => { if (finito) return; const timer = window.setInterval(() => mutate(), 60_000); return () => window.clearInterval(timer); }, [finito, mutate]);
+  useEffect(() => { if (finito) return; const timer = window.setInterval(() => mutate(true), 5 * 60_000); return () => window.clearInterval(timer); }, [finito, mutate]);
   return <div role="status" className="rounded-md border p-3 text-sm space-y-2">
     <p className="font-medium">{isPending ? "Controllo automatico RENTRI…" : data?.stato === "registrato" ? "Formulario confermato automaticamente" : "Conferma automatica alla chiusura RENTRI"}</p>
     <p>{error ? error.message : data?.motivo || "Non serve la conferma dell’operatore. Si verificano firma del destinatario, kg accettati e luogo effettivo."}</p>

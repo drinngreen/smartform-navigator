@@ -41,7 +41,7 @@ export function useFirDaFirmareCount(cliente?: RentriCliente | null) {
       if (running.current) return;
       running.current = true;
       try {
-        const res = await elencoFormulariRentri(cliente, cf, ul);
+        const res = await elencoFormulariRentri(cliente, cf, ul, { background: true });
         if (!active || !res?.success) return;
         const raw = res.data as any;
         const list = Array.isArray(raw) ? raw : raw?.formulari ?? raw?.items ?? raw?.content ?? [];

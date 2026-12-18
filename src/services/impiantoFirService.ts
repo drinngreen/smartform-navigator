@@ -92,8 +92,9 @@ export async function listIncomingXFir(
   cliente: RentriCliente,
   identificativoSoggetto: string,
   numIscrSito?: string,
+  opzioni: { background?: boolean } = {},
 ): Promise<FirSummary[]> {
-  const res = await listaFirInArrivoDestinatario(cliente, identificativoSoggetto, numIscrSito);
+  const res = await listaFirInArrivoDestinatario(cliente, identificativoSoggetto, numIscrSito, opzioni);
   if (!res.success) {
     // Errori temporanei del RENTRI (offline o 5xx "sys.genericError") non devono
     // far esplodere la pagina: l'elenco resta vuoto e si riprova al refresh.

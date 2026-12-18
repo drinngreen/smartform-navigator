@@ -4,6 +4,12 @@
  * without performing any real call to the RENTRI bridge.
  */
 
+import {
+  canonicalizzaPath, chiaveSemantica, creaGateRest, finestraDuplicatoMs, retryAfterDaHeader,
+  sha256Hex, stableStringify, ttlLetturaMs,
+  type EsitoEntrata, type RentriGate,
+} from "./gate.ts";
+
 export const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers":
@@ -17,8 +23,14 @@ export interface HandlerOptions {
   bridgeUrl?: string;
   /** Bridge key override (tests). Never logged nor returned. */
   bridgeKey?: string;
-  /** Server-side suspension override for isolated tests; never read from request bodies. */
-  issuerSospesi?: readonly string[];
+  /** Gate implementation (tests inject an isolated database). Defaults to the database gate. */
+  gate?: RentriGate;
+  /** Caller verification override (tests). Never read from request bodies. */
+  autentica?: (req: Request) => Promise<boolean>;
+  /** Sleep override (tests). */
+  dormi?: (ms: number) => Promise<void>;
+  /** Audit writer override (tests). */
+  traccia?: (row: Record<string, unknown>) => Promise<void>;
   /** Fetch timeout override (tests). */
   timeoutMs?: number;
 }
@@ -362,6 +374,7 @@ export function errorCodeForStatus(status: number): string {
   if (status === 401) return "UNAUTHORIZED";
   if (status === 403) return "FORBIDDEN";
   if (status === 404) return "NOT_FOUND";
+  if (status === 409) return "OPERAZIONE_DUPLICATA";
   if (status === 423) return "RENTRI_LOCKED";
   if (status === 422) return "INVALID_DATA";
   if (status === 429) return "RATE_LIMITED";
@@ -369,15 +382,6 @@ export function errorCodeForStatus(status: number): string {
   if (status >= 500) return "BRIDGE_ERROR";
   if (status >= 400) return "CLIENT_ERROR";
   return "OK";
-}
-
-/** Attesa consigliata dopo un blocco temporaneo del RENTRI (423), in ms. */
-export function retryAfterMs(headerValue?: string | null): number {
-  const seconds = Number(headerValue);
-  if (Number.isFinite(seconds) && seconds > 0) return Math.min(seconds * 1000, 6 * 60 * 60 * 1000);
-  // Default: 10 minuti, il ban WAF tipico del RENTRI dura di più ma un nuovo
-  // tentativo troppo presto allunga il blocco.
-  return 10 * 60 * 1000;
 }
 
 /** Rimuove eventuali tracce di segreti/stack trace dai messaggi propagati alla UI. */
@@ -415,80 +419,124 @@ export function extractIdentificativoRentri(data: unknown): string | null {
   return null;
 }
 
-/* ── Pausa dopo un blocco del RENTRI (423 sys.issuerIsBanned) ──
- * Dopo un 423 nessuna richiesta della stessa società raggiunge il RENTRI per
- * PAUSA_BLOCCO_RENTRI_MS: ogni tentativo durante il blocco rischia di allungarlo.
- * La pausa vale per tutti i PC: è letta dal diario rentri_operazioni e tenuta
- * in memoria. Le richieste fermate qui NON vengono scritte nel diario,
- * altrimenti la pausa si rinnoverebbe da sola. */
-// Explicit stop requested on 17/12/2026: no timed or caller-driven resumption.
-export const ISSUER_SOSPESI: readonly string[] = ["12347770013"];
-export const PAUSA_BLOCCO_RENTRI_MS = 15 * 60 * 1000;
-const blocchiInMemoria = new Map<string, number>();
+/* ── Gate centrale ──
+ * Nessun tentativo fisico parte senza il via libera del database (scripts/sql/rentri-gate.sql):
+ * sospensione per issuer, frequenza, concorrenza, letture identiche e doppioni sono decisi lì,
+ * in modo atomico per tutti i PC, le funzioni e i controlli programmati.
+ * Lo stato di un issuer non è mai leggibile né modificabile dal corpo della richiesta. */
 
-/** Solo per i test: dimentica i blocchi tenuti in memoria. */
-export function azzeraBlocchiRentri(): void { blocchiInMemoria.clear(); }
+const NOME_ISSUER: Record<string, string> = {
+  "12347770013": "Multyproget", "09879800010": "Niyol", "08934760961": "Global Reco",
+};
 
-/** Millisecondi di pausa ancora da attendere dato l'istante dell'ultimo 423. */
-export function pausaResiduaMs(ultimo423Ms: number | null | undefined, adessoMs: number): number {
-  if (!ultimo423Ms || !Number.isFinite(ultimo423Ms)) return 0;
-  return Math.max(0, ultimo423Ms + PAUSA_BLOCCO_RENTRI_MS - adessoMs);
+/** Issuer of a client alias; null for an unknown client (never forwarded). */
+export function issuerDi(cliente: string): string | null {
+  return ISSUER_MAP[norm(cliente)] ?? null;
 }
 
-function societaConStessoIssuer(cliente: string): string[] {
-  const issuer = ISSUER_MAP[norm(cliente)];
-  if (!issuer) return [];
-  return Object.keys(ISSUER_MAP)
-    .filter((k) => ISSUER_MAP[k] === issuer)
-    .map((k) => COMPANY_ALIAS[k])
-    .filter(Boolean);
+interface NonInviata {
+  status: number; code: string; origine: string; error: string;
+  retryMs?: number | null; data?: Record<string, unknown>; attempts?: unknown[];
 }
 
-async function leggiPausaResidua(fetchImpl: typeof fetch, cliente: string): Promise<number> {
-  const issuer = ISSUER_MAP[norm(cliente)] ?? norm(cliente);
-  const adesso = Date.now();
-  const inMemoria = pausaResiduaMs(blocchiInMemoria.get(issuer), adesso);
-  if (inMemoria > 0) return inMemoria;
-  try {
-    const url = env("SUPABASE_URL");
-    const serviceKey = env("SUPABASE_SERVICE_ROLE_KEY");
-    const societa = societaConStessoIssuer(cliente);
-    if (!url || !serviceKey || societa.length === 0) return 0;
-    const da = new Date(adesso - PAUSA_BLOCCO_RENTRI_MS).toISOString();
-    const query = `select=created_at&http_status=eq.423&company=in.(${societa.join(",")})` +
-      `&created_at=gte.${encodeURIComponent(da)}&order=created_at.desc&limit=1`;
-    const res = await fetchImpl(`${url}/rest/v1/rentri_operazioni?${query}`, {
-      headers: { apikey: serviceKey, Authorization: `Bearer ${serviceKey}` },
-    });
-    if (!res.ok) { await res.text().catch(() => ""); return 0; }
-    const righe = (await res.json()) as Array<{ created_at?: string }>;
-    const ultimo = righe?.[0]?.created_at ? Date.parse(righe[0].created_at) : null;
-    const residua = pausaResiduaMs(ultimo, adesso);
-    if (residua > 0 && ultimo) blocchiInMemoria.set(issuer, ultimo);
-    return residua;
-  } catch (err) {
-    // Se il diario non risponde non fermo il lavoro: si procede come prima.
-    console.warn("[rentri-vps] lettura pausa blocco non riuscita:", err instanceof Error ? err.message : String(err));
-    return 0;
+/** Esito operativo «non inviato»: trasporto 200, stato nel corpo, mai un retry automatico. */
+function nonInviata(o: NonInviata): Response {
+  return json({
+    success: false, status: o.status, mode: "real", error_code: o.code, error: o.error,
+    origine_blocco: o.origine, sent_to_bridge: false, riprovabile: "manuale",
+    ...(o.retryMs != null ? { retry_after_ms: o.retryMs } : {}),
+    data: { sent_to_bridge: false, origine_blocco: o.origine, ...(o.data ?? {}) },
+    attempts: o.attempts ?? [],
+  }, 200);
+}
+
+function minuti(ms: number): number { return Math.max(1, Math.ceil(ms / 60000)); }
+
+function rispostaGate(e: EsitoEntrata, issuer: string, metodo: string, attempts: unknown[]): Response {
+  const nome = NOME_ISSUER[issuer] ?? issuer;
+  switch (e.esito) {
+    case "sospeso":
+      return nonInviata({
+        status: 423, code: "RENTRI_LOCKED", origine: "sospensione", attempts,
+        error: `Collegamento RENTRI ${nome} sospeso: nessun tentativo viene inoltrato. La ripresa non avviene da sola: richiede lo sblocco autorizzato dopo la conferma di ripristino dal RENTRI.`,
+        data: { rentri_locked: true, in_pausa: true, sospensione_manuale: true, origine_sospensione: e.origine ?? "manuale" },
+      });
+    case "pausa":
+      return nonInviata({
+        status: 429, code: "RATE_LIMITED", origine: "rentri_429", retryMs: e.riprova_tra_ms ?? null, attempts,
+        error: `Il RENTRI ha chiesto di rallentare ${nome}: nessuna richiesta parte per circa ${minuti(e.riprova_tra_ms ?? 0)} minuti. Riprovare a mano dopo l'attesa, senza insistere.`,
+        data: { in_pausa: true, rate_limited: true },
+      });
+    case "automatiche_ferme":
+      return nonInviata({
+        status: 429, code: "AUTOMATICHE_FERME", origine: "gate_locale", attempts,
+        error: `Letture automatiche ${nome} ferme: si lavora solo con richieste manuali finché non vengono riattivate.`,
+        data: { automatiche_ferme: true },
+      });
+    case "occupato":
+    case "in_corso":
+      return nonInviata({
+        status: 429, code: "GATE_OCCUPATO", origine: "gate_locale", retryMs: e.riprova_tra_ms ?? 2000, attempts,
+        error: "Richiesta non inviata: altre richieste RENTRI sono in corso e il programma le distanzia per prudenza. Riprovare a mano fra qualche secondo.",
+        data: { gate_occupato: true },
+      });
+    case "duplicato_in_corso":
+      return nonInviata({
+        status: 409, code: "OPERAZIONE_IN_CORSO", origine: "operazione_duplicata", attempts,
+        error: "Questa operazione è già in corso (da questo o da un altro PC): non viene inviata una seconda volta. Attendere l'esito.",
+        data: { duplicato: true, in_corso: true, fingerprint: e.fingerprint ?? null },
+      });
+    case "da_verificare":
+      return nonInviata({
+        status: 409, code: "OPERAZIONE_DA_VERIFICARE", origine: "operazione_da_verificare", attempts,
+        error: "Un invio precedente di questa operazione non ha avuto un esito certo (tempo scaduto o errore del servizio): potrebbe essere già stato registrato dal RENTRI. Verificare sul RENTRI prima di qualsiasi reinvio; lo sblocco è una procedura amministrativa.",
+        data: { da_verificare: true, esito_incerto: true, fingerprint: e.fingerprint ?? null, dal: e.dal ?? null, stesso_payload: e.stesso_payload ?? null },
+      });
+    case "sconosciuto":
+      return nonInviata({
+        status: 422, code: "INVALID_DATA", origine: "issuer_sconosciuto", attempts,
+        error: "Società non riconosciuta dal controllo RENTRI: richiesta non inviata.",
+      });
+    default:
+      console.error(`[rentri-vps] gate non disponibile (${metodo}): ${e.dettaglio ?? e.esito}`);
+      return nonInviata({
+        status: 503, code: "GATE_NON_DISPONIBILE", origine: "gate_non_disponibile", attempts,
+        error: "Controllo di sicurezza RENTRI non disponibile: per prudenza la richiesta non è stata inviata. Riprovare a mano fra poco.",
+      });
   }
 }
 
-function rispostaRentriBloccato(attesa: number, attempts: unknown[], inPausa: boolean): Response {
-  const minuti = Math.max(1, Math.ceil(attesa / 60000));
-  return json(
-    {
-      success: false,
-      status: 423,
-      mode: "real",
-      error_code: "RENTRI_LOCKED",
-      error: `Il RENTRI ha temporaneamente bloccato le richieste da questo sistema. Riprovare fra circa ${minuti} minuti, senza insistere: ogni tentativo durante il blocco lo allunga. Si può continuare a lavorare in locale o con il formulario cartaceo.`,
-      data: { rentri_locked: true, retry_after_ms: attesa, in_pausa: inPausa },
-      attempts,
-      retry_after_ms: attesa,
-      sent_to_bridge: !inPausa,
-    },
-    423,
-  );
+/** Errori di rete che provano che la richiesta non è mai partita (nessun rischio di doppio invio). */
+function certamenteNonInviata(message: string): boolean {
+  return /Connection refused|No route to host|tcp connect error|dns error|failed to lookup|client error \(Connect\)/i.test(message)
+    && !/aborted|timeout|timed out/i.test(message);
+}
+
+/** Verifica del chiamante: chiave di servizio (funzioni e controlli programmati) oppure utente con sessione valida. */
+const sessioniValide = new Map<string, number>();
+async function chiamanteAutorizzato(req: Request, fetchImpl: typeof fetch): Promise<boolean> {
+  const token = /^Bearer\s+(\S+)$/i.exec(req.headers.get("authorization") ?? "")?.[1];
+  if (!token) return false;
+  const serviceKey = env("SUPABASE_SERVICE_ROLE_KEY");
+  if (serviceKey && token === serviceKey) return true;
+  const url = env("SUPABASE_URL");
+  const anon = env("SUPABASE_ANON_KEY") ?? env("SUPABASE_PUBLISHABLE_KEY");
+  if (!url || !anon) return false;
+  const impronta = await sha256Hex(token);
+  const fino = sessioniValide.get(impronta);
+  if (fino && fino > Date.now()) return true;
+  try {
+    const res = await fetchImpl(`${url}/auth/v1/user`, {
+      headers: { apikey: anon, Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(8000),
+    });
+    const body = await res.json().catch(() => null) as { id?: string } | null;
+    if (!res.ok || !body?.id) return false;
+    if (sessioniValide.size > 500) sessioniValide.clear();
+    sessioniValide.set(impronta, Date.now() + 60_000);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Tracciamento obbligatorio: best-effort, non deve mai bloccare l'operazione RENTRI. */
@@ -521,6 +569,10 @@ export async function handleRentriProxy(req: Request, options: HandlerOptions = 
   }
 
   const fetchImpl = options.fetchImpl ?? fetch;
+  const autorizzato = await (options.autentica ? options.autentica(req) : chiamanteAutorizzato(req, fetchImpl));
+  if (!autorizzato) {
+    return json({ success: false, status: 401, error_code: errorCodeForStatus(401), error: "Accesso richiesto", sent_to_bridge: false }, 401);
+  }
   const bridgeBase = options.bridgeUrl ?? env("RENTRI_BRIDGE_URL") ?? "https://rentri-bridge.dragonrifiuti.space";
   const bridgeKey = options.bridgeKey ?? env("RENTRI_BRIDGE_KEY") ?? "";
   const timeoutMs = options.timeoutMs ?? Number(env("RENTRI_VPS_TIMEOUT_MS") ?? 55000);
@@ -562,7 +614,7 @@ export async function handleRentriProxy(req: Request, options: HandlerOptions = 
   const tipoOp = String(tipo_operazione ?? (hasDirectRoute ? "CUSTOM" : "")).trim().toUpperCase();
   const candidates = getCandidates(cliente!);
   // Nessun retry per le route dirette (es. GET esplicita).
-  const allowFallback = !hasDirectRoute && (tipoOp === "VIDIMAZIONE" || tipoOp === "LOTTO") && candidates.length > 1;
+  const allowFallback = !hasDirectRoute && tipoOp === "LOTTO" && candidates.length > 1;
 
   /* ── DRY RUN: nessuna fetch esterna, nessuna scrittura DB ── */
   if (isDryRun) {
@@ -627,27 +679,22 @@ export async function handleRentriProxy(req: Request, options: HandlerOptions = 
   }
 
 
-  // Permanent operational suspension takes precedence over the timed cooldown.
-  // Applies to all Multy aliases, manual calls and scheduled calls, on every PC.
-  const issuer = ISSUER_MAP[norm(candidates[0])];
-  if ((options.issuerSospesi ?? ISSUER_SOSPESI).includes(issuer)) {
-    // La sospensione è un esito operativo previsto, non un guasto HTTP della funzione.
-    // Trasporto 200: il client legge lo stato RENTRI 423 nel corpo senza generare
-    // FunctionsHttpError, pagine bianche o falsi allarmi di runtime. Nessun inoltro.
-    return json({
-      success: false, status: 423, mode: "real", error_code: "RENTRI_LOCKED",
-      error: "Collegamento RENTRI Multy sospeso su richiesta. Nessun tentativo viene inoltrato; la ripresa richiede autorizzazione esplicita, non avviene dopo 15 minuti.",
-      data: { rentri_locked: true, in_pausa: true, sospensione_manuale: true },
-      attempts: [], sent_to_bridge: false,
-    }, 200);
+  const dormi = options.dormi ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const traccia = options.traccia ?? ((row: Record<string, unknown>) => tracciaOperazione(fetchImpl, row));
+  const gate = options.gate ?? creaGateRest(fetchImpl, env("SUPABASE_URL"), env("SUPABASE_SERVICE_ROLE_KEY"));
+
+  // Isolamento per issuer: gli alias (multy/multyproget, global/globalreco) condividono lo stesso stato.
+  const issuer = issuerDi(candidates[0]);
+  if (!issuer || candidates.some((c) => issuerDi(c) !== issuer)) {
+    return rispostaGate({ esito: "sconosciuto" }, String(issuer ?? ""), "?", []);
   }
 
-  /* ── Pausa dopo un blocco del RENTRI: nessuna chiamata esterna ── */
-  const pausa = await leggiPausaResidua(fetchImpl, candidates[0]);
-  if (pausa > 0) {
-    console.warn(`[rentri-vps] RENTRI in pausa dopo un blocco: richiesta non inoltrata, restano ${pausa}ms`);
-    return rispostaRentriBloccato(pausa, [], true);
-  }
+  const { priorita: prioritaRichiesta, background, fresco: frescoRichiesto } = body as {
+    priorita?: unknown; background?: unknown; fresco?: unknown;
+  };
+  // Il corpo può solo abbassare la propria priorità o chiedere una lettura non in cache: mai superare il gate.
+  const automatica = background === true || prioritaRichiesta === "background";
+  const fresco = frescoRichiesto === true;
 
   const attempts: Array<{
     cliente: string; company: string; status: number; success: boolean;
@@ -672,53 +719,83 @@ export async function handleRentriProxy(req: Request, options: HandlerOptions = 
       const route: RouteInfo = { method: baseRoute.method, path: pathsToTry[p] };
       const upstream = buildUpstreamBody(cur, tipoOp, payload, route);
       const targetUrl = `${bridgeUrl}/invia-operazione`;
+      const isPost = route.method === "POST";
+      const canonico = canonicalizzaPath(route.path);
+      const chiave = await sha256Hex(
+        isPost ? `${issuer}\nPOST\n${canonico}\n${stableStringify(upstream.payload)}` : `${issuer}\nGET\n${canonico}`,
+      );
+
+      /* ── Via libera del gate: ogni tentativo fisico, anche alternativo, passa da qui ── */
+      const scadenzaAttesa = Date.now() + 20_000;
+      let ingresso: EsitoEntrata;
+      for (;;) {
+        ingresso = await gate.entra({
+          issuer, metodo: route.method, chiave, path: canonico,
+          semantica: isPost ? chiaveSemantica(issuer, route.path, upstream.payload) : null,
+          tipo: tipoOp, priorita: automatica ? 0 : isPost ? 2 : 1,
+          leaseMs: timeoutMs + 10_000, attesaMaxMs: automatica ? 3_000 : isPost ? 12_000 : 10_000, fresco,
+        });
+        // Una GET identica è già partita: si attende il suo esito (tempo limitato) invece di inviarne un'altra.
+        if (ingresso.esito !== "in_corso" || Date.now() >= scadenzaAttesa) break;
+        await dormi(Math.min(Math.max(Number(ingresso.riprova_tra_ms ?? 700), 100), 2000));
+      }
+
+      if (ingresso.esito === "cache") {
+        return json({
+          success: true, status: ingresso.http_status ?? 200, mode: "real", error_code: null, data: ingresso.risposta ?? null,
+          attempts, sent_to_bridge: false, da_cache: true, letto_il: ingresso.letto_il ?? null,
+        }, 200);
+      }
+      if (ingresso.esito === "duplicato_riuscito") {
+        // Ricevuta autentica del primo invio: nessun secondo invio al RENTRI.
+        return json({
+          success: true, status: ingresso.http_status ?? 200, mode: "real", error_code: null, data: ingresso.risposta ?? null,
+          attempts, sent_to_bridge: false, duplicato: true, origine_blocco: "operazione_duplicata",
+          completata_il: ingresso.completata_il ?? null,
+        }, 200);
+      }
+      if (ingresso.esito !== "ok" || !ingresso.lease) {
+        return rispostaGate(ingresso, issuer, route.method, attempts);
+      }
+      const lease = ingresso.lease;
+      if (Number(ingresso.attendi_ms ?? 0) > 0) await dormi(Number(ingresso.attendi_ms));
 
       console.log(
         `[rentri-vps] POST ${targetUrl} — cliente=${upstream.cliente}, company=${upstream.company}, ` +
           `issuer=${upstream.issuer}, tipo=${tipoOp}, rentri_path=${route.path}, ` +
-          `codice_blocco=${upstream.codice_blocco || "N/A"}, bridge_key=${bridgeKey ? "present" : "missing"}`,
+          `codice_blocco=${upstream.codice_blocco || "N/A"}, bridge_key=${bridgeKey ? "present" : "missing"}` +
+          `${ingresso.sonda ? ", SONDA DI RIPRISTINO AUTORIZZATA" : ""}`,
       );
 
-      const doFetch = (signal: AbortSignal) =>
-        fetchImpl(targetUrl, {
+      // Un solo tentativo fisico: dopo un timeout o un errore di rete l'esito remoto è ignoto,
+      // quindi nessun secondo invio automatico (né per le POST né per le GET).
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+      let res: Response;
+      let text: string;
+      try {
+        res = await fetchImpl(targetUrl, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
             ...(bridgeKey ? { "x-bridge-key": bridgeKey } : {}),
           },
           body: JSON.stringify(upstream),
-          signal,
+          signal: controller.signal,
         });
-
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-      let res: Response;
-      try {
-        try {
-          res = await doFetch(controller.signal);
-        } catch (firstErr) {
-          const firstMsg = firstErr instanceof Error ? firstErr.message : String(firstErr);
-          // Il bridge/RENTRI a volte è lento al primo colpo (cold start mTLS): un retry singolo.
-          const isAbort = (firstErr instanceof Error && firstErr.name === "AbortError") || /aborted|timeout/i.test(firstMsg);
-          if (!isAbort) throw firstErr;
-          console.warn("[rentri-vps] retry after connectivity error:", sanitizeMessage(firstMsg, bridgeKey));
-          const retryController = new AbortController();
-          const retryTimeoutId = setTimeout(() => retryController.abort(), timeoutMs);
-          try {
-            res = await doFetch(retryController.signal);
-          } finally {
-            clearTimeout(retryTimeoutId);
-          }
-        }
+        text = await res.text();
       } catch (fetchErr) {
         const rawMessage = fetchErr instanceof Error ? fetchErr.message : String(fetchErr);
         const message = sanitizeMessage(rawMessage, bridgeKey);
+        const mai = certamenteNonInviata(rawMessage);
+        const incerta = isPost && !mai;
         console.error("[rentri-vps] CONNECTIVITY:", message);
+        await gate.esce({ lease, issuer, metodo: route.method, chiave, esito: mai ? "non_inviata" : "incerta", motivo: message });
         attempts.push({
           cliente: upstream.cliente, company: upstream.company,
-          status: 502, success: false, message, rentri_path: route.path,
+          status: incerta ? 504 : 502, success: false, message, rentri_path: route.path,
         });
-        await tracciaOperazione(fetchImpl, {
+        await traccia({
           cliente: upstream.cliente,
           company: upstream.company,
           registro_id: upstream.registro_id || null,
@@ -726,12 +803,20 @@ export async function handleRentriProxy(req: Request, options: HandlerOptions = 
           rentri_method: route.method,
           rentri_path: route.path,
           payload_inviato: upstream.payload ?? null,
-          http_status: 502,
+          http_status: incerta ? 504 : 502,
           success: false,
-          error_code: errorCodeForStatus(502),
+          error_code: incerta ? "ESITO_INCERTO" : errorCodeForStatus(502),
           error_message: message,
           esito_finale: "DA_ANALIZZARE",
         });
+        if (incerta) {
+          return json({
+            success: false, status: 504, mode: "real", error_code: "ESITO_INCERTO",
+            error: "Esito non noto: il RENTRI non ha risposto in tempo e l'operazione potrebbe essere già stata registrata. Verificare sul RENTRI prima di qualsiasi reinvio: il programma non la reinvia da solo.",
+            data: { error: message, esito_incerto: true, da_verificare: true, fingerprint: chiave },
+            esito_incerto: true, sent_to_bridge: true, attempts,
+          }, 504);
+        }
         return json(
           {
             success: false,
@@ -743,6 +828,7 @@ export async function handleRentriProxy(req: Request, options: HandlerOptions = 
               : "Errore di comunicazione con il bridge RENTRI",
             data: { error: message, bridge_unreachable: true },
             rentri_offline: true,
+            sent_to_bridge: !mai,
             attempts,
           },
           502,
@@ -751,43 +837,40 @@ export async function handleRentriProxy(req: Request, options: HandlerOptions = 
         clearTimeout(timeoutId);
       }
 
-      let text: string;
-      try {
-        text = await res.text();
-      } catch (readErr) {
-        const message = sanitizeMessage(readErr instanceof Error ? readErr.message : String(readErr), bridgeKey);
-        return json(
-          {
-            success: false, status: 502, mode: "real",
-            error_code: errorCodeForStatus(502),
-            error: "Risposta del bridge RENTRI non valida",
-            data: { error: message, bridge_invalid_response: true },
-            attempts,
-          },
-          502,
-        );
-      }
-
       const data = parseBody(text);
       const msg = extractMsg(data);
+      // Il bridge può incapsulare il rifiuto del RENTRI: il blocco dell'issuer vale comunque come 423.
+      const bannato = res.status === 423 || /issuerIsBanned/i.test(text);
+      const status = bannato ? 423 : res.status;
+      const ok = res.ok && !bannato;
+      const corpo = data as Record<string, unknown> | null;
+      const retryAfter = retryAfterDaHeader(res.headers?.get?.("retry-after") ?? null)
+        ?? (Number.isFinite(Number(corpo?.retry_after)) && Number(corpo?.retry_after) > 0 ? Number(corpo?.retry_after) * 1000 : null);
+
+      await gate.esce({
+        lease, issuer, metodo: route.method, chiave, esito: "risposta", httpStatus: status,
+        risposta: ok ? data : null,
+        ttlMs: !ok ? 0 : isPost ? finestraDuplicatoMs(route.path, status) : ttlLetturaMs(route.path),
+        retryAfterMs: retryAfter, motivo: sanitizeMessage(msg || text.slice(0, 200), bridgeKey),
+      });
 
       attempts.push({
         cliente: upstream.cliente,
         company: upstream.company,
-        status: res.status,
-        success: res.ok,
+        status,
+        success: ok,
         rentri_path: route.path,
         ...(msg ? { message: msg } : {}),
       });
 
-      lastStatus = res.status;
+      lastStatus = status;
       lastData = data;
-      if (i === 0 && p === 0) { primaryStatus = res.status; primaryData = data; }
+      if (i === 0 && p === 0) { primaryStatus = status; primaryData = data; }
 
-      console.log(`[rentri-vps] Risposta bridge: status=${res.status}, cliente=${upstream.cliente}, rentri_path=${route.path}`);
+      console.log(`[rentri-vps] Risposta bridge: status=${status}, cliente=${upstream.cliente}, rentri_path=${route.path}`);
 
       const transazioneId = extractTransazioneId(data);
-      await tracciaOperazione(fetchImpl, {
+      await traccia({
         cliente: upstream.cliente,
         company: upstream.company,
         registro_id: upstream.registro_id || null,
@@ -798,41 +881,55 @@ export async function handleRentriProxy(req: Request, options: HandlerOptions = 
         risposta: data ?? null,
         transazione_id: transazioneId,
         identificativo_rentri: extractIdentificativoRentri(data),
-        http_status: res.status,
-        success: res.ok,
-        error_code: res.ok ? null : errorCodeForStatus(res.status),
-        error_message: res.ok ? null : sanitizeMessage(msg, bridgeKey) || null,
+        http_status: status,
+        success: ok,
+        error_code: ok ? null : errorCodeForStatus(status),
+        error_message: ok ? null : sanitizeMessage(msg, bridgeKey) || null,
         // 202 Accepted non è un successo finale: resta in verifica finché non si controlla il listato
-        esito_finale: !res.ok ? "DA_ANALIZZARE" : res.status === 202 || transazioneId ? "IN_VERIFICA" : "CONFERMATO",
+        esito_finale: !ok ? "DA_ANALIZZARE" : status === 202 || transazioneId ? "IN_VERIFICA" : "CONFERMATO",
       });
 
-      if (res.ok) {
-        return json({ success: true, status: res.status, mode: "real", error_code: null, data, attempts }, res.status);
+      if (ok) {
+        return json({ success: true, status, mode: "real", error_code: null, data, attempts, sent_to_bridge: true, da_cache: false }, status);
       }
 
-      // 404: il path alternativo può essere quello corretto sul servizio RENTRI.
-      if (res.status === 404 && p < pathsToTry.length - 1) {
+      // Blocco dell'issuer (423 sys.issuerIsBanned): l'issuer resta sospeso finché un operatore
+      // autorizzato non lo sblocca dopo la conferma del RENTRI. Nessuna ripresa a tempo.
+      if (status === 423) {
+        console.warn("[rentri-vps] 423 RENTRI: issuer sospeso fino a sblocco autorizzato");
+        return json({
+          success: false, status: 423, mode: "real", error_code: "RENTRI_LOCKED",
+          error: `Il RENTRI ha bloccato le richieste di ${NOME_ISSUER[issuer] ?? issuer} (423). Da ora nessun tentativo viene più inoltrato: la ripresa richiede lo sblocco autorizzato dopo la conferma di ripristino dal RENTRI.`,
+          data: { rentri_locked: true, in_pausa: false, rentri_response: data }, origine_blocco: "rentri_423",
+          attempts, sent_to_bridge: true,
+        }, 423);
+      }
+
+      // 429: il RENTRI chiede di rallentare. Pausa per tutto l'issuer, nessun percorso alternativo.
+      if (status === 429) {
+        return json({
+          success: false, status: 429, mode: "real", error_code: "RATE_LIMITED",
+          error: `Il RENTRI ha chiesto di rallentare (429): nessuna richiesta parte per circa ${minuti(retryAfter ?? 900_000)} minuti e le letture automatiche restano ferme.`,
+          data: { rate_limited: true, rentri_response: data }, origine_blocco: "rentri_429",
+          retry_after_ms: Math.min(Math.max(retryAfter ?? 900_000, 60_000), 86_400_000), attempts, sent_to_bridge: true,
+        }, 429);
+      }
+
+      // 404 su una lettura: il path alternativo può essere quello corretto (passa anch'esso dal gate).
+      if (!isPost && status === 404 && p < pathsToTry.length - 1) {
         console.warn(`[rentri-vps] 404 su ${route.path} → provo path alternativo`);
         continue;
       }
 
-      if (res.status === 404 && pathsToTry.length > 1) {
+      if (status === 404 && pathsToTry.length > 1) {
         // Tutti i path hanno risposto 404: riporto l'ultimo esito come primario.
-        primaryStatus = res.status;
+        primaryStatus = status;
         primaryData = data;
       }
 
-      // Blocco temporaneo del RENTRI (ban WAF, 423 Locked): nessun retry automatico,
-      // il chiamante attende retry_after_ms e nel frattempo lavora in locale/cartaceo.
-      if (res.status === 423) {
-        const attesa = Math.max(PAUSA_BLOCCO_RENTRI_MS, retryAfterMs(res.headers?.get?.("retry-after") ?? null));
-        blocchiInMemoria.set(ISSUER_MAP[norm(cur)] ?? norm(cur), Date.now());
-        console.warn(`[rentri-vps] 423 RENTRI bloccato: pausa di ${attesa}ms per tutte le richieste`);
-        return rispostaRentriBloccato(attesa, attempts, false);
-      }
-
-      if (res.status !== 500 || !allowFallback || i === candidates.length - 1) break outer;
-      console.warn(`[rentri-vps] fallback → prossimo candidato dopo 500: ${upstream.cliente}`);
+      // Una POST non viene mai ripetuta su un altro alias: dopo un 5xx l'esito remoto è ignoto.
+      if (isPost || status !== 500 || !allowFallback || i === candidates.length - 1) break outer;
+      console.warn(`[rentri-vps] fallback lettura → prossimo alias dopo 500: ${upstream.cliente}`);
       continue outer;
     }
 
@@ -840,6 +937,10 @@ export async function handleRentriProxy(req: Request, options: HandlerOptions = 
 
   // Errore 4xx/5xx del bridge: stesso status HTTP verso il chiamante.
   const outStatus = primaryStatus >= 400 && primaryStatus <= 599 ? primaryStatus : 502;
+  const metodoPrincipale = hasDirectRoute
+    ? directMethod
+    : resolveRoute(tipoOp, candidates[0], normalizePayload(payload)).method;
+  const incertoPost = metodoPrincipale === "POST" && primaryStatus >= 500;
   return json(
     {
       success: false,
@@ -849,9 +950,11 @@ export async function handleRentriProxy(req: Request, options: HandlerOptions = 
       error: sanitizeMessage(
         extractMsg(primaryData) || `Il bridge RENTRI ha risposto con errore HTTP ${primaryStatus}`,
         bridgeKey,
-      ),
+      ) + (incertoPost ? " — Esito non certo: verificare sul RENTRI prima di qualsiasi reinvio." : ""),
       data: primaryData,
       attempts,
+      sent_to_bridge: true,
+      ...(incertoPost ? { esito_incerto: true } : {}),
       fallback_last_status: lastStatus,
       fallback_last_data: lastData,
     },

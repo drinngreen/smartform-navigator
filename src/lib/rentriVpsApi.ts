@@ -42,6 +42,16 @@ export interface RentriVpsRequest {
   rentri_path?: string;
   /** true = solo verifica configurazione, nessun invio al bridge */
   dry_run?: boolean;
+  /** Lettura periodica non essenziale: cede sempre il passo alle richieste manuali e agli invii. */
+  background?: boolean;
+  /** Lettura che deve arrivare dal RENTRI adesso, non dalla cache condivisa (prove di firma/chiusura). */
+  fresco?: boolean;
+}
+
+/** Opzioni di lettura: non possono mai superare il controllo centrale, solo abbassare la priorità o evitare la cache. */
+export interface RentriOpzioniLettura {
+  background?: boolean;
+  fresco?: boolean;
 }
 
 export interface RentriDryRunPreview {
@@ -74,6 +84,17 @@ export interface RentriVpsResponse {
   errori?: string[];
   rentri_offline?: boolean;
   retry_after_ms?: number;
+  /** false = la richiesta NON ha raggiunto il RENTRI (fermata dal controllo centrale o servita dalla cache). */
+  sent_to_bridge?: boolean;
+  /** Chi ha fermato la richiesta: sospensione, rentri_423, rentri_429, gate_locale, operazione_duplicata, operazione_da_verificare, gate_non_disponibile. */
+  origine_blocco?: string;
+  /** true = risposta di una lettura identica recente: non vale come prova di firma o chiusura. */
+  da_cache?: boolean;
+  letto_il?: string;
+  /** true = ricevuta autentica di un invio identico già riuscito: nessun secondo invio. */
+  duplicato?: boolean;
+  /** true = esito remoto ignoto: verificare sul RENTRI prima di qualsiasi reinvio. */
+  esito_incerto?: boolean;
 }
 
 const RENTRI_OFFLINE_MESSAGE = "RENTRI momentaneamente non raggiungibile: puoi continuare a compilare, modificare e salvare i FIR localmente.";
@@ -96,6 +117,7 @@ function normalizeRentriResponse(data: unknown): RentriVpsResponse {
     const status = Number(record.status ?? (record.rentri_offline ? 503 : success ? 200 : 0));
     const technical = typeof record.error === "string" ? sanitizeRentriMessage(record.error) : undefined;
     const sospensioneManuale = nested?.sospensione_manuale === true;
+    const esitoIncerto = record.esito_incerto === true || nested?.esito_incerto === true || nested?.da_verificare === true;
 
     return {
       success,
@@ -106,7 +128,9 @@ function normalizeRentriResponse(data: unknown): RentriVpsResponse {
         ? "Operazione completata."
         : sospensioneManuale
           ? technical ?? "Collegamento RENTRI Multy sospeso su richiesta: nessun tentativo viene inoltrato."
-          : rentriUserMessage(status, technical),
+          : (typeof record.origine_blocco === "string" || esitoIncerto) && technical
+            ? technical
+            : rentriUserMessage(status, technical),
       errorCode: (typeof record.error_code === "string"
         ? (record.error_code as RentriErrorCode)
         : rentriErrorCodeForStatus(status)),
@@ -116,6 +140,12 @@ function normalizeRentriResponse(data: unknown): RentriVpsResponse {
       errori: Array.isArray(record.errori) ? (record.errori as string[]) : undefined,
       rentri_offline: Boolean(record.rentri_offline || nested?.rentri_offline),
       retry_after_ms: typeof record.retry_after_ms === "number" ? record.retry_after_ms : undefined,
+      sent_to_bridge: typeof record.sent_to_bridge === "boolean" ? record.sent_to_bridge : undefined,
+      origine_blocco: typeof record.origine_blocco === "string" ? record.origine_blocco : undefined,
+      da_cache: record.da_cache === true ? true : undefined,
+      letto_il: typeof record.letto_il === "string" ? record.letto_il : undefined,
+      duplicato: record.duplicato === true ? true : undefined,
+      esito_incerto: esitoIncerto ? true : undefined,
     };
   }
 
@@ -166,7 +196,72 @@ async function readInvokeError(
   }
 }
 
-export async function inviaOperazioneRentri(
+/* ── Coda unica del browser ──
+ * Il limite vero è sul server (controllo centrale nel database). Qui si evita solo di
+ * moltiplicare le richieste: per ogni società parte una richiesta alla volta, gli invii
+ * e le richieste manuali passano davanti alle letture periodiche, e dopo uno stop
+ * (sospensione, 423, 429) le richieste in coda si fermano subito senza raggiungere il server. */
+const ISSUER_CLIENTE: Record<string, string> = {
+  multy: "12347770013", multyproget: "12347770013", niyol: "09879800010", global: "08934760961", globalreco: "08934760961",
+};
+const TIPI_INVIO = new Set(["REGISTRO", "FIR_EMISSIONE", "VIDIMAZIONE", "FIRMA_RICEZIONE"]);
+interface VoceCoda { request: RentriVpsRequest; resolve: (r: RentriVpsResponse) => void }
+const corsie = new Map<string, { attiva: boolean; invii: VoceCoda[]; manuali: VoceCoda[]; automatiche: VoceCoda[] }>();
+const fermi = new Map<string, { finoA: number; risposta: RentriVpsResponse }>();
+
+/** Solo per le prove: svuota code e stop locali. */
+export function azzeraCodaRentri(): void { corsie.clear(); fermi.clear(); }
+
+function durataStopLocale(res: RentriVpsResponse): number {
+  if (res.success) return 0;
+  const origine = res.origine_blocco ?? "";
+  if (origine === "sospensione" || origine === "rentri_423" || res.status === 423) return 60_000;
+  if (origine === "rentri_429") return Math.min(Math.max(res.retry_after_ms ?? 60_000, 10_000), 5 * 60_000);
+  if (origine === "gate_non_disponibile") return 10_000;
+  return 0;
+}
+
+async function eseguiInCoda(chiave: string, request: RentriVpsRequest): Promise<RentriVpsResponse> {
+  const fermo = fermi.get(chiave);
+  if (fermo && fermo.finoA > Date.now()) return { ...fermo.risposta, sent_to_bridge: false };
+  const res = await chiamaProxyRentri(request);
+  const stop = durataStopLocale(res);
+  if (stop > 0) fermi.set(chiave, { finoA: Date.now() + stop, risposta: res });
+  else if (res.success) fermi.delete(chiave);
+  return res;
+}
+
+async function scorriCoda(chiave: string): Promise<void> {
+  const corsia = corsie.get(chiave);
+  if (!corsia || corsia.attiva) return;
+  corsia.attiva = true;
+  try {
+    for (;;) {
+      const voce = corsia.invii.shift() ?? corsia.manuali.shift() ?? corsia.automatiche.shift();
+      if (!voce) break;
+      voce.resolve(await eseguiInCoda(chiave, voce.request));
+    }
+  } finally {
+    corsia.attiva = false;
+  }
+}
+
+export function inviaOperazioneRentri(request: RentriVpsRequest): Promise<RentriVpsResponse> {
+  // La verifica di configurazione non raggiunge mai il RENTRI: non occupa la coda.
+  if (request.dry_run) return chiamaProxyRentri(request);
+  const cliente = String(request.cliente ?? "").trim().toLowerCase();
+  const chiave = ISSUER_CLIENTE[cliente] ?? cliente;
+  let corsia = corsie.get(chiave);
+  if (!corsia) { corsia = { attiva: false, invii: [], manuali: [], automatiche: [] }; corsie.set(chiave, corsia); }
+  const invio = request.rentri_method ? request.rentri_method === "POST" : TIPI_INVIO.has(request.tipo_operazione);
+  const lista = invio ? corsia.invii : request.background ? corsia.automatiche : corsia.manuali;
+  return new Promise<RentriVpsResponse>((resolve) => {
+    lista.push({ request, resolve });
+    void scorriCoda(chiave);
+  });
+}
+
+async function chiamaProxyRentri(
   request: RentriVpsRequest
 ): Promise<RentriVpsResponse> {
   try {
@@ -509,18 +604,19 @@ export async function inviaMovimentiRegistroVerificato(
 }
 
 /**
- * Il gateway RENTRI (IIS) restituisce a volte un 502/503/504 istantaneo e transitorio:
- * la stessa identica GET ripetuta subito dopo risponde 200.
- * Ripetiamo solo le letture (GET): mai POST/PUT/DELETE, per non duplicare invii.
+ * Il gateway RENTRI (IIS) restituisce a volte un 502/503/504 istantaneo e transitorio.
+ * Si ripete UNA sola volta e solo una lettura (GET) che ha davvero raggiunto il RENTRI:
+ * mai una POST (l'esito remoto sarebbe ignoto), mai una richiesta fermata dal controllo
+ * centrale, mai dopo un 423/429. La ripetizione passa anch'essa dal controllo centrale.
  */
-const RENTRI_TRANSIENT_STATUS = new Set([500, 502, 503, 504]); // solo GET (letture): 500 del bridge è spesso momentaneo
-const RENTRI_GET_RETRIES = 2;
+const RENTRI_TRANSIENT_STATUS = new Set([502, 503, 504]);
 
 export async function inviaOperazioneRentriCustom(
   cliente: RentriCliente,
   method: RentriMethod,
   path: string,
   payload: Record<string, unknown> | null = null,
+  opzioni: RentriOpzioniLettura = {},
 ) {
   const send = () =>
     inviaOperazioneRentri({
@@ -529,17 +625,15 @@ export async function inviaOperazioneRentriCustom(
       rentri_method: method,
       rentri_path: path,
       payload,
+      ...(method === "GET" && opzioni.background ? { background: true } : {}),
+      ...(method === "GET" && opzioni.fresco ? { fresco: true } : {}),
     });
 
-  let res = await send();
-  if (method !== "GET") return res;
-
-  for (let attempt = 1; attempt <= RENTRI_GET_RETRIES; attempt++) {
-    if (res.success || !RENTRI_TRANSIENT_STATUS.has(Number(res.status))) break;
-    await new Promise((r) => setTimeout(r, 600 * attempt));
-    res = await send();
-  }
-  return res;
+  const res = await send();
+  if (method !== "GET" || opzioni.background) return res;
+  if (res.success || res.sent_to_bridge === false || res.origine_blocco || !RENTRI_TRANSIENT_STATUS.has(Number(res.status))) return res;
+  await new Promise((r) => setTimeout(r, 1500));
+  return send();
 }
 
 /** Codice fiscale ufficiale usato come `identificativo_soggetto` nelle API Formulari RENTRI */
@@ -562,12 +656,14 @@ export function elencoFormulariRentri(
   cliente: RentriCliente,
   codiceFiscale?: string,
   numIscrSito?: string,
+  opzioni: RentriOpzioniLettura = {},
 ) {
   return inviaOperazioneRentriCustom(
     cliente,
     "GET",
     `/formulari/v1.0?${soggettoQuery(cliente, codiceFiscale, numIscrSito).toString()}&${finestraRecente()}`,
     null,
+    opzioni,
   );
 }
 
@@ -584,6 +680,7 @@ export function dettaglioFormularioRentri(
   numeroFir: string,
   codiceFiscale?: string,
   numIscrSito?: string,
+  opzioni: RentriOpzioniLettura = {},
 ) {
   const id = numeroFir.replace(/\s+/g, "");
   return inviaOperazioneRentriCustom(
@@ -591,6 +688,7 @@ export function dettaglioFormularioRentri(
     "GET",
     `/formulari/v1.0/${id}?${soggettoQuery(cliente, codiceFiscale, numIscrSito).toString()}`,
     null,
+    opzioni,
   );
 }
 
@@ -598,8 +696,9 @@ export function listaFirInArrivoDestinatario(
   cliente: RentriCliente,
   codiceFiscale?: string,
   numIscrSito?: string,
+  opzioni: RentriOpzioniLettura = {},
 ) {
-  return elencoFormulariRentri(cliente, codiceFiscale, numIscrSito);
+  return elencoFormulariRentri(cliente, codiceFiscale, numIscrSito, opzioni);
 }
 
 export function accettaFirInArrivoDestinatario(

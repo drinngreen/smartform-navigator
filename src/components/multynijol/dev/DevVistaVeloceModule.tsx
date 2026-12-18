@@ -130,12 +130,12 @@ export function DevVistaVeloceModule() {
   // soggetto NON restituisce i FIR dell'unità locale (verificato sul RENTRI il 17/12/2026):
   // per questo formulari già partiti o accettati comparivano come «Bozza / non inviato».
   type PesoRentri = { partenza: number | null; destino: number | null; stato: string | null };
-  const leggiRentri = async (dal: string) => {
+  const leggiRentri = async (dal: string, automatica = false) => {
     const m = new Map<string, PesoRentri>();
     const letture = await Promise.all(
       ([["multy", MULTY_CF], ["niyol", NIYOL_CF]] as const).flatMap(([cliente, cfSogg]) => [
-        leggiTutteLePagineFormulari(cliente, `/formulari/v1.0?identificativo_soggetto=${cfSogg}&num_iscr_sito=${RENTRI_UNITA_LOCALI[cliente]}`, dal),
-        leggiTutteLePagineFormulari(cliente, `/formulari/v1.0?identificativo_soggetto=${cfSogg}`, dal),
+        leggiTutteLePagineFormulari(cliente, `/formulari/v1.0?identificativo_soggetto=${cfSogg}&num_iscr_sito=${RENTRI_UNITA_LOCALI[cliente]}`, dal, undefined, { background: automatica }),
+        leggiTutteLePagineFormulari(cliente, `/formulari/v1.0?identificativo_soggetto=${cfSogg}`, dal, undefined, { background: automatica }),
       ]),
     );
     if (letture.every((l) => !l.response?.success)) throw new Error(letture[0]?.response?.userMessage || letture[0]?.response?.error || "RENTRI non raggiungibile");
@@ -178,10 +178,11 @@ export function DevVistaVeloceModule() {
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
     retry: false,
-    queryFn: () => leggiRentri(new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10)),
+    queryFn: () => leggiRentri(new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10), true),
   });
   const pesiRentri = useMemo(() => new Map<string, PesoRentri>([...pesiRentriStorico, ...pesiRentriRecenti]), [pesiRentriStorico, pesiRentriRecenti]);
-  const rileggiRentri = () => { void rileggiStorico(); void rileggiRecenti(); };
+  // «Rileggi» è una richiesta manuale: stessa lettura, priorità normale.
+  const rileggiRentri = () => { void rileggiStorico(); void qc.fetchQuery({ queryKey: ["vista-veloce-pesi-rentri-recenti"], queryFn: () => leggiRentri(new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10)), staleTime: 0 }); };
 
   // Ogni salvataggio fatto da un altro PC aggiorna subito l'elenco.
   useFormulariInTempoReale(() => { void qc.invalidateQueries({ queryKey: ["vista-veloce-formulari"] }); });

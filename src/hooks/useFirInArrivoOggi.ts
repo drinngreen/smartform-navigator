@@ -55,7 +55,7 @@ export function useFirInArrivoOggi(cliente: "multy" | "niyol" | null) {
       const cfg = getTenantConfig(cliente);
       if (!cfg?.issuer) return [];
       try {
-        const list = await listIncomingXFir(cliente, cfg.issuer, cfg.unitId);
+        const list = await listIncomingXFir(cliente, cfg.issuer, cfg.unitId, { background: true });
         return list.filter(isDiOggi);
       } catch {
         return [];

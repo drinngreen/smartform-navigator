@@ -6262,6 +6262,227 @@ export type Database = {
         }
         Relationships: []
       }
+      rentri_gate_cache: {
+        Row: {
+          chiave: string
+          http_status: number
+          issuer: string
+          letto_il: string
+          risposta: Json | null
+          scade_il: string
+        }
+        ComputedFields: never
+        Insert: {
+          chiave: string
+          http_status: number
+          issuer: string
+          letto_il?: string
+          risposta?: Json | null
+          scade_il: string
+        }
+        Update: {
+          chiave?: string
+          http_status?: number
+          issuer?: string
+          letto_il?: string
+          risposta?: Json | null
+          scade_il?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "rentri_gate_cache_issuer_fkey"
+            columns: ["issuer"]
+            isOneToOne: false
+            referencedRelation: "rentri_gate_issuer"
+            referencedColumns: ["issuer"]
+          },
+        ]
+      }
+      rentri_gate_eventi: {
+        Row: {
+          creato_il: string
+          dettaglio: Json | null
+          evento: string
+          id: number
+          issuer: string
+        }
+        ComputedFields: never
+        Insert: {
+          creato_il?: string
+          dettaglio?: Json | null
+          evento: string
+          id?: number
+          issuer: string
+        }
+        Update: {
+          creato_il?: string
+          dettaglio?: Json | null
+          evento?: string
+          id?: number
+          issuer?: string
+        }
+        Relationships: []
+      }
+      rentri_gate_issuer: {
+        Row: {
+          aggiornato_da: string | null
+          aggiornato_il: string
+          automatiche_ferme: boolean
+          intervallo_ms: number
+          issuer: string
+          max_in_volo: number
+          motivo: string | null
+          nome: string
+          origine_blocco: string | null
+          pausa_fino_a: string | null
+          prossima_partenza: string
+          sonda_autorizzata_da: string | null
+          sonda_path: string | null
+          sonda_scade_il: string | null
+          sospeso_il: string | null
+          stato: string
+          ultima_scrittura_il: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          aggiornato_da?: string | null
+          aggiornato_il?: string
+          automatiche_ferme?: boolean
+          intervallo_ms?: number
+          issuer: string
+          max_in_volo?: number
+          motivo?: string | null
+          nome: string
+          origine_blocco?: string | null
+          pausa_fino_a?: string | null
+          prossima_partenza?: string
+          sonda_autorizzata_da?: string | null
+          sonda_path?: string | null
+          sonda_scade_il?: string | null
+          sospeso_il?: string | null
+          stato?: string
+          ultima_scrittura_il?: string | null
+        }
+        Update: {
+          aggiornato_da?: string | null
+          aggiornato_il?: string
+          automatiche_ferme?: boolean
+          intervallo_ms?: number
+          issuer?: string
+          max_in_volo?: number
+          motivo?: string | null
+          nome?: string
+          origine_blocco?: string | null
+          pausa_fino_a?: string | null
+          prossima_partenza?: string
+          sonda_autorizzata_da?: string | null
+          sonda_path?: string | null
+          sonda_scade_il?: string | null
+          sospeso_il?: string | null
+          stato?: string
+          ultima_scrittura_il?: string | null
+        }
+        Relationships: []
+      }
+      rentri_gate_lease: {
+        Row: {
+          chiave: string
+          creato_il: string
+          id: string
+          issuer: string
+          metodo: string
+          parte_il: string
+          priorita: number
+          scade_il: string
+          sonda: boolean
+        }
+        ComputedFields: never
+        Insert: {
+          chiave: string
+          creato_il?: string
+          id?: string
+          issuer: string
+          metodo: string
+          parte_il: string
+          priorita?: number
+          scade_il: string
+          sonda?: boolean
+        }
+        Update: {
+          chiave?: string
+          creato_il?: string
+          id?: string
+          issuer?: string
+          metodo?: string
+          parte_il?: string
+          priorita?: number
+          scade_il?: string
+          sonda?: boolean
+        }
+        Relationships: [
+          {
+            foreignKeyName: "rentri_gate_lease_issuer_fkey"
+            columns: ["issuer"]
+            isOneToOne: false
+            referencedRelation: "rentri_gate_issuer"
+            referencedColumns: ["issuer"]
+          },
+        ]
+      }
+      rentri_gate_operazioni: {
+        Row: {
+          aggiornato_il: string
+          creato_il: string
+          fingerprint: string
+          http_status: number | null
+          issuer: string
+          lease_scade_il: string | null
+          path: string | null
+          risposta: Json | null
+          scade_il: string
+          semantica: string | null
+          stato: string
+          tipo: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          aggiornato_il?: string
+          creato_il?: string
+          fingerprint: string
+          http_status?: number | null
+          issuer: string
+          lease_scade_il?: string | null
+          path?: string | null
+          risposta?: Json | null
+          scade_il: string
+          semantica?: string | null
+          stato: string
+          tipo?: string | null
+        }
+        Update: {
+          aggiornato_il?: string
+          creato_il?: string
+          fingerprint?: string
+          http_status?: number | null
+          issuer?: string
+          lease_scade_il?: string | null
+          path?: string | null
+          risposta?: Json | null
+          scade_il?: string
+          semantica?: string | null
+          stato?: string
+          tipo?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "rentri_gate_operazioni_issuer_fkey"
+            columns: ["issuer"]
+            isOneToOne: false
+            referencedRelation: "rentri_gate_issuer"
+            referencedColumns: ["issuer"]
+          },
+        ]
+      }
       rentri_invii_privati: {
         Row: {
           cer: string
@@ -8051,6 +8272,69 @@ export type Database = {
         Returns: Json
       }
       release_fir_number: { Args: { p_fir_id: string }; Returns: undefined }
+      rentri_gate_autorizza_sonda: {
+        Args: {
+          p_issuer: string
+          p_minuti?: number
+          p_operatore: string
+          p_path: string
+        }
+        Returns: Json
+      }
+      rentri_gate_entra: {
+        Args: {
+          p_attesa_max_ms?: number
+          p_chiave: string
+          p_fresco?: boolean
+          p_issuer: string
+          p_lease_ms?: number
+          p_metodo: string
+          p_path: string
+          p_priorita?: number
+          p_semantica?: string
+          p_tipo?: string
+        }
+        Returns: Json
+      }
+      rentri_gate_esce: {
+        Args: {
+          p_chiave: string
+          p_esito: string
+          p_http_status?: number
+          p_issuer: string
+          p_lease: string
+          p_metodo: string
+          p_motivo?: string
+          p_retry_after_ms?: number
+          p_risposta?: Json
+          p_ttl_ms?: number
+        }
+        Returns: Json
+      }
+      rentri_gate_riattiva: {
+        Args: {
+          p_conferma_rentri: string
+          p_issuer: string
+          p_operatore: string
+        }
+        Returns: Json
+      }
+      rentri_gate_riprendi_automatiche: {
+        Args: {
+          p_intervallo_ms?: number
+          p_issuer: string
+          p_operatore: string
+        }
+        Returns: Json
+      }
+      rentri_gate_sblocca_operazione: {
+        Args: { p_fingerprint: string; p_operatore: string; p_verifica: string }
+        Returns: Json
+      }
+      rentri_gate_sospendi: {
+        Args: { p_issuer: string; p_motivo: string; p_operatore: string }
+        Returns: Json
+      }
       reserve_fir_number: {
         Args: { p_fir_id: string; p_fir_number: string }
         Returns: boolean

@@ -190,6 +190,7 @@ export async function leggiTutteLePagineFormulari(
   basePath: string,
   dal = "2026-09-22",
   al = new Date().toISOString().slice(0, 10),
+  opzioni: { background?: boolean } = {},
 ): Promise<{ response: RentriVpsResponse; items: Rec[]; pagine: number }> {
   const visti = new Set<string>();
   const items: Rec[] = [];
@@ -199,7 +200,7 @@ export async function leggiTutteLePagineFormulari(
   const sep = base.includes("?") ? "&" : "?";
   const add = (d: string, n: number) => { const x = new Date(d + "T12:00:00Z"); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
   const leggi = async (da: string, a: string): Promise<Rec[] | null> => {
-    const res = await inviaOperazioneRentriCustom(cliente, "GET", `${base}${sep}data_emissione_da=${da}&data_emissione_a=${a}`, null);
+    const res = await inviaOperazioneRentriCustom(cliente, "GET", `${base}${sep}data_emissione_da=${da}&data_emissione_a=${a}`, null, opzioni);
     pagine++;
     if (!res.success) { if (!response) response = res; return null; }
     if (!response || !response.success) response = res;
