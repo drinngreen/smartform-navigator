@@ -3,7 +3,7 @@ import {
   handleRentriProxy, buildUpstreamBody, resolveRoute, configKey,
   errorCodeForStatus, sanitizeMessage, extractMsg,
 } from "./handler.ts";
-import type { RentriGate } from "./gate.ts";
+import { creaGate, type RentriGate } from "./gate.ts";
 
 // Gate di prova sempre aperto: qui si verifica il comportamento del proxy verso il bridge.
 // Le regole vere del gate (SQL della migrazione) sono provate in src/__tests__/regression/rentriGate.test.ts.
@@ -364,4 +364,172 @@ Deno.test("una POST non viene mai ripetuta dopo un timeout", async () => {
   assertEquals(res.status, 504);
   assertEquals(corpo.error_code, "ESITO_INCERTO");
   assertEquals(chiamate, 1);
+});
+
+Deno.test("attesa di uno slot: 423 o 429 sopravvenuto ferma GET e POST prima del bridge", async () => {
+  for (const esito of ["sospeso", "pausa"]) {
+    for (const richiesta of [GET_BLOCCHI, { cliente: "multy", tipo_operazione: "FIR_EMISSIONE", payload: { numero_fir: "BPJMG 000001 AA" } }]) {
+      const { impl, calls } = mockFetch(() => new Response("{}"));
+      let entrate = 0, attese = 0;
+      const gate: RentriGate = {
+        entra: async (p) => {
+          assertEquals(p.attesaMaxMs, 0);
+          entrate++;
+          return entrate === 1 ? { esito: "occupato", riprova_tra_ms: 100 } : { esito, origine: "rentri_423" };
+        },
+        esce: async () => { throw new Error("nessuna lease acquisita"); },
+      };
+      const res = await handleRentriProxy(makeReq(richiesta), {
+        fetchImpl: impl, bridgeUrl: BRIDGE, bridgeKey: KEY, gate, autentica: OK,
+        dormi: async () => { attese++; },
+      });
+      const corpo = await res.json();
+      assertEquals(corpo.status, esito === "sospeso" ? 423 : 429);
+      assertEquals(corpo.sent_to_bridge, false);
+      assertEquals(entrate, 2);
+      assertEquals(attese, 1);
+      assertEquals(calls.length, 0);
+    }
+  }
+});
+
+Deno.test("attesa locale senza blocco: nuovo via libera immediato, un solo invio", async () => {
+  const { impl, calls } = mockFetch(() => new Response('{"ok":true}', { status: 200 }));
+  let entrate = 0;
+  const gate: RentriGate = {
+    entra: async (p) => {
+      assertEquals(p.attesaMaxMs, 0);
+      return ++entrate === 1 ? { esito: "occupato", riprova_tra_ms: 100 }
+        : { esito: "ok", lease: "immediata", attendi_ms: 0 };
+    },
+    esce: async (p) => { assertEquals(p.esito, "risposta"); return true; },
+  };
+  const res = await handleRentriProxy(makeReq(GET_BLOCCHI), {
+    fetchImpl: impl, bridgeUrl: BRIDGE, bridgeKey: KEY, gate, autentica: OK, dormi: async () => {},
+  });
+  assertEquals((await res.json()).success, true);
+  assertEquals(entrate, 2);
+  assertEquals(calls.length, 1);
+});
+
+Deno.test("una lease futura restituita per errore non autorizza mai una partenza", async () => {
+  const { impl, calls } = mockFetch(() => new Response("{}"));
+  let rilasci = 0;
+  const gate: RentriGate = {
+    entra: async () => ({ esito: "ok", lease: "futura", attendi_ms: 2000 }),
+    esce: async (p) => { assertEquals(p.esito, "non_inviata"); rilasci++; return true; },
+  };
+  const res = await handleRentriProxy(makeReq(GET_BLOCCHI), {
+    fetchImpl: impl, bridgeUrl: BRIDGE, bridgeKey: KEY, gate, autentica: OK,
+    dormi: async () => { throw new Error("vietata attesa dopo la lease"); },
+  });
+  assertEquals((await res.json()).sent_to_bridge, false);
+  assertEquals(rilasci, 1);
+  assertEquals(calls.length, 0);
+});
+
+Deno.test("follower di una GET fallita: nessun secondo invio, neppure con lettura fresca", async () => {
+  for (const fresco of [false, true]) {
+    const { impl, calls } = mockFetch(() => new Response("{}"));
+    let entrate = 0, rilasci = 0;
+    const gate: RentriGate = {
+      entra: async () => ++entrate === 1 ? { esito: "in_corso", riprova_tra_ms: 100 }
+        : { esito: "ok", lease: "senza-cache", attendi_ms: 0 },
+      esce: async (p) => { assertEquals(p.esito, "non_inviata"); rilasci++; return true; },
+    };
+    const res = await handleRentriProxy(makeReq({ ...GET_BLOCCHI, fresco }), {
+      fetchImpl: impl, bridgeUrl: BRIDGE, bridgeKey: KEY, gate, autentica: OK, dormi: async () => {},
+    });
+    assertEquals((await res.json()).sent_to_bridge, false);
+    assertEquals(calls.length, 0);
+    assertEquals(entrate, fresco ? 1 : 2);
+    assertEquals(rilasci, fresco ? 0 : 1);
+  }
+});
+
+Deno.test("429 incapsulato in HTTP 200: pausa registrata, nessuna risposta in cache", async () => {
+  const { impl, calls } = mockFetch(() => new Response('{"status":429,"error":"Too many requests"}', { status: 200 }));
+  const gate: RentriGate = {
+    entra: GATE_APERTO.entra,
+    esce: async (p) => { assertEquals(p.httpStatus, 429); assertEquals(p.ttlMs, 0); return true; },
+  };
+  const res = await handleRentriProxy(makeReq(GET_BLOCCHI), {
+    fetchImpl: impl, bridgeUrl: BRIDGE, bridgeKey: KEY, gate, autentica: OK,
+  });
+  const corpo = await res.json();
+  assertEquals(res.status, 429);
+  assertEquals(corpo.success, false);
+  assertEquals(calls.length, 1);
+});
+
+Deno.test("LOTTO fallito: non ripetere una GET con alias dello stesso issuer", async () => {
+  const { impl, calls } = mockFetch(() => new Response('{"error":"bridge"}', { status: 500 }));
+  const res = await handleRentriProxy(makeReq({ cliente: "multyproget", tipo_operazione: "LOTTO", payload: { progressivo: 1 } }), {
+    fetchImpl: impl, bridgeUrl: BRIDGE, bridgeKey: KEY, gate: GATE_APERTO, autentica: OK,
+  });
+  assertEquals(res.status, 500);
+  await res.text();
+  assertEquals(calls.length, 1);
+});
+
+Deno.test("uscita del gate: una risposta RPC non confermata non viene considerata riuscita", async () => {
+  let tentativi = 0;
+  const gate = creaGate(async () => { tentativi++; return { esito: "sconosciuto" }; }, async () => {});
+  assertEquals(await gate.esce({
+    lease: "x", issuer: "test", metodo: "GET", chiave: "k", esito: "risposta", httpStatus: 423,
+  }), false);
+  assertEquals(tentativi, 3);
+});
+
+Deno.test("uscita del gate non confermata: niente fallback e ricevuta 202 non persa", async () => {
+  const gate: RentriGate = { entra: GATE_APERTO.entra, esce: async () => false };
+  const lettura = mockFetch(() => new Response('{"error":"non trovato"}', { status: 404 }));
+  const r = await handleRentriProxy(makeReq({ cliente: "niyol", tipo_operazione: "TRANSAZIONE_FIR", payload: { transazione_id: "TX" } }), {
+    fetchImpl: lettura.impl, bridgeUrl: BRIDGE, bridgeKey: KEY, gate, autentica: OK,
+  });
+  assertEquals(r.status, 404);
+  await r.text();
+  assertEquals(lettura.calls.length, 1);
+  const scrittura = mockFetch(() => new Response('{"transazione_id":"TX"}', { status: 202 }));
+  const res = await handleRentriProxy(makeReq({ cliente: "niyol", tipo_operazione: "FIR_EMISSIONE", payload: { numero_fir: "BPJMG 000001 AA" } }), {
+    fetchImpl: scrittura.impl, bridgeUrl: BRIDGE, bridgeKey: KEY, gate, autentica: OK,
+  });
+  const corpo = await res.json();
+  assertEquals(res.status, 202);
+  assertEquals(corpo.success, true);
+  assertEquals(corpo.data.transazione_id, "TX");
+  assertEquals(corpo.gate_esito_non_registrato, true);
+  assertEquals(scrittura.calls.length, 1);
+});
+
+Deno.test("100 chiamate concorrenti: dopo il primo 423 nessuna richiesta accodata raggiunge il bridge", async () => {
+  let stato = "libero";
+  let sbloccaAttesa!: () => void;
+  const stop = new Promise<void>((resolve) => { sbloccaAttesa = resolve; });
+  const { impl, calls } = mockFetch(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    return new Response('{"error":"sys.issuerIsBanned"}', { status: 423 });
+  });
+  const gate: RentriGate = {
+    entra: async (p) => {
+      assertEquals(p.attesaMaxMs, 0);
+      if (stato === "sospeso") return { esito: "sospeso", origine: "rentri_423" };
+      if (stato === "in_volo") return { esito: "occupato", riprova_tra_ms: 100 };
+      stato = "in_volo";
+      return { esito: "ok", lease: "unica", attendi_ms: 0 };
+    },
+    esce: async (p) => {
+      assertEquals(p.httpStatus, 423);
+      stato = "sospeso";
+      sbloccaAttesa();
+      return true;
+    },
+  };
+  const esiti = await Promise.all(Array.from({ length: 100 }, (_, i) =>
+    handleRentriProxy(makeReq({ ...GET_BLOCCHI, rentri_path: `/formulari/v1.0/TEST${i}` }), {
+      fetchImpl: impl, bridgeUrl: BRIDGE, bridgeKey: KEY, gate, autentica: OK, dormi: async () => { await stop; },
+    }).then((res) => res.json())));
+  assertEquals(calls.length, 1);
+  assertEquals(esiti.filter((r) => r.sent_to_bridge === true).length, 1);
+  assertEquals(esiti.filter((r) => r.status === 423 && r.sent_to_bridge === false).length, 99);
 });

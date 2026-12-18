@@ -27,20 +27,24 @@ const rpc = async (fn: string, args: Record<string, unknown>) => {
   return (await db.query<{ r: unknown }>(sql, valori)).rows[0].r;
 };
 const attese: number[] = [];
-const dormi = async (ms: number) => { attese.push(ms); await new Promise((r) => setTimeout(r, Math.min(ms, 3))); };
+// Con il via libera immediato il clock del DB deve avanzare veramente: un'attesa
+// fittizia di 3 ms non prova il distanziamento delle partenze.
+const dormi = async (ms: number) => { attese.push(ms); await new Promise((r) => setTimeout(r, ms)); };
 const gate = creaGate(rpc, dormi);
 const sql = (q: string, p: unknown[] = []) => db.query<any>(q, p).then((r) => r.rows);
 const admin = (q: string) => db.exec(q);
 
-interface Bridge { calls: Array<Record<string, any>>; impl: typeof fetch }
+interface Bridge { calls: Array<Record<string, any>>; partenze: number[]; impl: typeof fetch }
 function bridge(risponde: (body: Record<string, any>, n: number) => Response | Promise<Response>): Bridge {
   const calls: Array<Record<string, any>> = [];
+  const partenze: number[] = [];
   const impl = (async (_url: unknown, init?: RequestInit) => {
     const body = JSON.parse(String(init?.body ?? "{}"));
     calls.push(body);
+    partenze.push(Date.now());
     return await risponde(body, calls.length);
   }) as unknown as typeof fetch;
-  return { calls, impl };
+  return { calls, partenze, impl };
 }
 const okJson = (data: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json", ...headers } });
@@ -161,8 +165,11 @@ describe("frequenza, concorrenza e letture identiche", () => {
     expect(partite.length).toBeLessThanOrEqual(8);
     expect(partite.length + ferme.length).toBe(100);
     expect(ferme.every((e) => e.http === 200 && e.body.status === 429 && e.body.error_code === "GATE_OCCUPATO" && e.body.origine_blocco === "gate_locale")).toBe(true);
-    const [g] = await sql(`SELECT prossima_partenza > now() + interval '1 second' AS futuro FROM rentri_gate_issuer WHERE issuer = '${NIYOL}'`);
-    expect(g.futuro).toBe(true);
+    // Verifica le partenze fisiche del bridge finto, non solo il timestamp prenotato.
+    expect(b.partenze.length).toBeGreaterThan(0);
+    for (let i = 1; i < b.partenze.length; i++) {
+      expect(b.partenze[i] - b.partenze[i - 1]).toBeGreaterThanOrEqual(1900);
+    }
   }, 30000);
   it("le partenze prenotate per lo stesso issuer distano 2 secondi e mai più di max_in_volo insieme", async () => {
     const slot: Array<{ attendi_ms: number; esito: string }> = [];
@@ -185,6 +192,18 @@ describe("frequenza, concorrenza e letture identiche", () => {
     expect((await entra("d", "GET", 1)).esito).toBe("ok");
     expect((await entra("e", "GET", 1)).esito).toBe("occupato");
     expect((await entra("f", "POST", 2)).esito).toBe("ok");
+  });
+  it("nessuna lease futura: uno slot occupato non prenota e un 423 durante l'attesa ferma il nuovo tentativo", async () => {
+    const entra = (chiave: string) => gate.entra({ issuer: NIYOL, metodo: "GET", chiave, path: `/${chiave}`, priorita: 1, leaseMs: 60000, attesaMaxMs: 0, fresco: false });
+    const prima = await entra("prima");
+    expect(prima.esito).toBe("ok");
+    expect(prima.attendi_ms).toBe(0);
+    const attesa = await entra("seconda");
+    expect(attesa.esito).toBe("occupato");
+    expect((await sql("SELECT count(*)::int n FROM rentri_gate_lease"))[0].n).toBe(1);
+    await gate.esce({ lease: prima.lease!, issuer: NIYOL, metodo: "GET", chiave: "prima", esito: "risposta", httpStatus: 423 });
+    expect((await entra("seconda")).esito).toBe("sospeso");
+    expect((await sql("SELECT count(*)::int n FROM rentri_gate_lease"))[0].n).toBe(0);
   });
   it("una lease scaduta (worker morto) non blocca per sempre", async () => {
     const primo = await gate.entra({ issuer: NIYOL, metodo: "GET", chiave: "morto", path: "/morto", priorita: 1, leaseMs: 60000, attesaMaxMs: 60000, fresco: false });

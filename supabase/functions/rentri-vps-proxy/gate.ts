@@ -77,11 +77,14 @@ export function creaGate(rpc: RpcGate, dormi: (ms: number) => Promise<void> = (m
       // The outcome (above all a 423/429) must reach the database: a few bounded retries, database only.
       for (let tentativo = 0; tentativo < 3; tentativo++) {
         try {
-          await rpc("rentri_gate_esce", {
+          const out = await rpc("rentri_gate_esce", {
             p_lease: p.lease, p_issuer: p.issuer, p_metodo: p.metodo, p_chiave: p.chiave, p_esito: p.esito,
             p_http_status: p.httpStatus ?? null, p_risposta: p.risposta ?? null, p_ttl_ms: Math.round(p.ttlMs ?? 0),
             p_retry_after_ms: p.retryAfterMs == null ? null : Math.round(p.retryAfterMs), p_motivo: p.motivo ?? null,
           });
+          if (!out || typeof out !== "object" || (out as { esito?: string }).esito !== "ok") {
+            throw new Error("uscita del gate non confermata");
+          }
           return true;
         } catch (err) {
           console.error("[rentri-gate] uscita non registrata:", err instanceof Error ? err.message : String(err));

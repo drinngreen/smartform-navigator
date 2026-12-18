@@ -7,7 +7,8 @@ Ogni tentativo fisico verso il bridge passa da `rentri-vps-proxy`, che prima chi
 
 - **Stato per issuer** (`rentri_gate_issuer`): `attivo` / `sospeso`, pausa dopo un 429, letture automatiche ferme.
 - **Ritmo**: almeno 2 secondi fra due partenze dello stesso issuer (1 secondo globale), al massimo 3 richieste in volo (2 per le letture automatiche, 4 con un invio). Valori prudenziali nostri, **non** un limite ufficiale RENTRI.
-- **Letture identiche**: una sola parte, le altre ricevono la stessa risposta (`da_cache: true`, `letto_il`). Durate: stato/dettaglio 15 s, elenchi recenti 60 s, elenchi 3–14 giorni 30 min, oltre 14 giorni 3 ore, documenti di vidimazione 1–6 ore. Ogni invio riuscito o incerto svuota la cache dell'issuer. `fresco: true` salta la cache.
+- **Attesa**: nessuna prenotazione di una partenza futura. Se non c'è uno slot immediato, l'app attende brevemente e chiede nuovamente al DB (mai al RENTRI); un 423/429 sopravvenuto ferma anche chi era già in attesa. Una risposta anomala con una lease differita viene rifiutata.
+- **Letture identiche**: una sola parte, le altre ricevono la stessa risposta (`da_cache: true`, `letto_il`). Durate: stato/dettaglio 15 s, elenchi recenti 60 s, elenchi 3–14 giorni 30 min, oltre 14 giorni 3 ore, documenti di vidimazione 1–6 ore. Ogni invio riuscito o incerto svuota la cache dell'issuer. `fresco: true` salta la cache; se una lettura fresca identica è in corso viene restituito un esito locale non inviato, senza duplicarla. Una lettura follower non sostituisce un leader fallito. Nessuna ripetizione su alias alternativo dopo un 5xx.
 - **Invii (POST)**: mai ripetuti in automatico. Doppio clic / due PC → un solo invio. Invio identico già riuscito → ricevuta autentica del primo (`duplicato: true`; 24 h, 10 min dopo un 202, 30 s per la richiesta di nuovi numeri). Timeout o 5xx → `OPERAZIONE_DA_VERIFICARE`: nessun reinvio finché non viene sbloccato.
 - **429** → pausa per Retry-After (default 15 min, minimo 1 min, massimo 24 h) e letture automatiche ferme. **423** → issuer sospeso senza scadenza.
 - Errore del gate o del database → richiesta **non inviata**.
@@ -35,4 +36,5 @@ Issuer: Multyproget `12347770013`, Niyol `09879800010`, Global Reco `08934760961
 
 ## Limiti noti
 - Il codice del bridge sulla VPS non è in questo repository: non è verificato se inoltra `Retry-After` né se ha retry propri.
-- Gli invii incerti si sbloccano solo con la procedura amministrativa (nessun pulsante).
+- Gli invii incerti richiedono la verifica e lo sblocco amministrativo (nessun pulsante). La migrazione 0023 conserva i metadati degli esiti incerti per 7 giorni: fino al prossimo rafforzamento del DB, non reinviare dopo tale intervallo senza una verifica esplicita sul RENTRI.
+- Dopo un esito reale, se il DB non conferma la registrazione nel gate, la ricevuta originale non viene persa e la risposta espone `gate_esito_non_registrato`. In questo caso non riprovare e verificare lo stato tecnico prima di riprendere.

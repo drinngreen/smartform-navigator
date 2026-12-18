@@ -614,8 +614,7 @@ export async function handleRentriProxy(req: Request, options: HandlerOptions = 
 
   const tipoOp = String(tipo_operazione ?? (hasDirectRoute ? "CUSTOM" : "")).trim().toUpperCase();
   const candidates = getCandidates(cliente!);
-  // Nessun retry per le route dirette (es. GET esplicita).
-  const allowFallback = !hasDirectRoute && tipoOp === "LOTTO" && candidates.length > 1;
+  // Gli alias identificano lo stesso issuer: non ripetere una richiesta fallita su un altro alias.
 
   /* ── DRY RUN: nessuna fetch esterna, nessuna scrittura DB ── */
   if (isDryRun) {
@@ -727,18 +726,39 @@ export async function handleRentriProxy(req: Request, options: HandlerOptions = 
       );
 
       /* ── Via libera del gate: ogni tentativo fisico, anche alternativo, passa da qui ── */
-      const scadenzaAttesa = Date.now() + 20_000;
+      // Non prenotare partenze future: un 423/429 può arrivare durante l'attesa.
+      // Si attende soltanto il DB (mai il bridge) e si richiede un NUOVO via libera
+      // immediatamente prima della fetch, così la sospensione viene riletta.
+      const budgetAttesa = automatica ? 3_000 : isPost ? 12_000 : 10_000;
+      const scadenzaAttesa = Date.now() + budgetAttesa;
+      let attesaTotale = 0;
+      let letturaGiaInCorso = false;
       let ingresso: EsitoEntrata;
-      for (;;) {
+      for (let tentativo = 0; ; tentativo++) {
         ingresso = await gate.entra({
           issuer, metodo: route.method, chiave, path: canonico,
           semantica: isPost ? chiaveSemantica(issuer, route.path, upstream.payload) : null,
           tipo: tipoOp, priorita: automatica ? 0 : isPost ? 2 : 1,
-          leaseMs: timeoutMs + 10_000, attesaMaxMs: automatica ? 3_000 : isPost ? 12_000 : 10_000, fresco,
+          leaseMs: timeoutMs + 10_000, attesaMaxMs: 0, fresco,
         });
-        // Una GET identica è già partita: si attende il suo esito (tempo limitato) invece di inviarne un'altra.
-        if (ingresso.esito !== "in_corso" || Date.now() >= scadenzaAttesa) break;
-        await dormi(Math.min(Math.max(Number(ingresso.riprova_tra_ms ?? 700), 100), 2000));
+
+        if (ingresso.esito === "in_corso") {
+          // Una lettura richiesta come fresca non deve riusare una precedente cache,
+          // né accodare un secondo accesso identico dopo che il primo termina.
+          if (fresco) break;
+          letturaGiaInCorso = true;
+        }
+
+        if (ingresso.esito !== "in_corso" && ingresso.esito !== "occupato") break;
+        // Se la lettura leader non ha prodotto una cache, non diventare un nuovo
+        // leader: evitiamo che cento follower ritentino un errore RENTRI.
+        if (letturaGiaInCorso && ingresso.esito === "occupato") break;
+        const maxTentativi = letturaGiaInCorso ? 8 : automatica ? 2 : 4;
+        const attesa = Math.max(100, Math.ceil(Number(ingresso.riprova_tra_ms ?? 700)));
+        if (!Number.isFinite(attesa) || tentativo >= maxTentativi ||
+            attesaTotale + attesa > budgetAttesa || Date.now() + attesa > scadenzaAttesa) break;
+        attesaTotale += attesa;
+        await dormi(attesa);
       }
 
       if (ingresso.esito === "cache") {
@@ -759,7 +779,13 @@ export async function handleRentriProxy(req: Request, options: HandlerOptions = 
         return rispostaGate(ingresso, issuer, route.method, attempts);
       }
       const lease = ingresso.lease;
-      if (Number(ingresso.attendi_ms ?? 0) > 0) await dormi(Number(ingresso.attendi_ms));
+      // Difesa aggiuntiva contro un gate obsoleto o una cache mancata del leader.
+      // La lease è stata appena acquisita ma nessuna fetch è partita: rilasciala
+      // come non inviata, senza usare un'autorizzazione differita o ripetere una GET.
+      if (Number(ingresso.attendi_ms ?? 0) !== 0 || letturaGiaInCorso) {
+        const rilasciata = await gate.esce({ lease, issuer, metodo: route.method, chiave, esito: "non_inviata" });
+        return rispostaGate({ esito: rilasciata ? "occupato" : "errore_gate", riprova_tra_ms: 2000 }, issuer, route.method, attempts);
+      }
 
       console.log(
         `[rentri-vps] POST ${targetUrl} — cliente=${upstream.cliente}, company=${upstream.company}, ` +
@@ -841,14 +867,16 @@ export async function handleRentriProxy(req: Request, options: HandlerOptions = 
       const data = parseBody(text);
       const msg = extractMsg(data);
       // Il bridge può incapsulare il rifiuto del RENTRI: il blocco dell'issuer vale comunque come 423.
-      const bannato = res.status === 423 || /issuerIsBanned/i.test(text);
-      const status = bannato ? 423 : res.status;
-      const ok = res.ok && !bannato;
       const corpo = data as Record<string, unknown> | null;
+      const statoIncapsulato = Number(corpo?.status ?? corpo?.http_status);
+      const bannato = res.status === 423 || statoIncapsulato === 423 || /issuerIsBanned/i.test(text);
+      const rallentato = res.status === 429 || statoIncapsulato === 429;
+      const status = bannato ? 423 : rallentato ? 429 : res.status;
+      const ok = res.ok && !bannato && !rallentato;
       const retryAfter = retryAfterDaHeader(res.headers?.get?.("retry-after") ?? null)
         ?? (Number.isFinite(Number(corpo?.retry_after)) && Number(corpo?.retry_after) > 0 ? Number(corpo?.retry_after) * 1000 : null);
 
-      await gate.esce({
+      const uscitaRegistrata = await gate.esce({
         lease, issuer, metodo: route.method, chiave, esito: "risposta", httpStatus: status,
         risposta: ok ? data : null,
         ttlMs: !ok ? 0 : isPost ? finestraDuplicatoMs(route.path, status) : ttlLetturaMs(route.path),
@@ -891,7 +919,11 @@ export async function handleRentriProxy(req: Request, options: HandlerOptions = 
       });
 
       if (ok) {
-        return json({ success: true, status, mode: "real", error_code: null, data, attempts, sent_to_bridge: true, da_cache: false }, status);
+        // Non perdere una ricevuta reale (soprattutto POST/202) se il DB del gate
+        // non ha risposto: non trasformarla in un errore che induca un reinvio.
+        return json({ success: true, status, mode: "real", error_code: null, data, attempts, sent_to_bridge: true, da_cache: false,
+          ...(uscitaRegistrata ? {} : { gate_esito_non_registrato: true }),
+        }, status);
       }
 
       // Blocco dell'issuer (423 sys.issuerIsBanned): l'issuer resta sospeso finché un operatore
@@ -900,9 +932,11 @@ export async function handleRentriProxy(req: Request, options: HandlerOptions = 
         console.warn("[rentri-vps] 423 RENTRI: issuer sospeso fino a sblocco autorizzato");
         return json({
           success: false, status: 423, mode: "real", error_code: "RENTRI_LOCKED",
-          error: `Il RENTRI ha bloccato le richieste di ${NOME_ISSUER[issuer] ?? issuer} (423). Da ora nessun tentativo viene più inoltrato: la ripresa richiede lo sblocco autorizzato dopo la conferma di ripristino dal RENTRI.`,
+          error: uscitaRegistrata
+            ? `Il RENTRI ha bloccato le richieste di ${NOME_ISSUER[issuer] ?? issuer} (423). La ripresa richiede lo sblocco autorizzato dopo la conferma di ripristino dal RENTRI.`
+            : `Il RENTRI ha risposto 423, ma il database non ha confermato la registrazione della sospensione di ${NOME_ISSUER[issuer] ?? issuer}. Non riprovare: segnalare subito all'assistenza.`,
           data: { rentri_locked: true, in_pausa: false, rentri_response: data }, origine_blocco: "rentri_423",
-          attempts, sent_to_bridge: true,
+          attempts, sent_to_bridge: true, ...(uscitaRegistrata ? {} : { gate_esito_non_registrato: true }),
         }, 423);
       }
 
@@ -910,14 +944,17 @@ export async function handleRentriProxy(req: Request, options: HandlerOptions = 
       if (status === 429) {
         return json({
           success: false, status: 429, mode: "real", error_code: "RATE_LIMITED",
-          error: `Il RENTRI ha chiesto di rallentare (429): nessuna richiesta parte per circa ${minuti(retryAfter ?? 900_000)} minuti e le letture automatiche restano ferme.`,
+          error: uscitaRegistrata
+            ? `Il RENTRI ha chiesto di rallentare (429): pausa di circa ${minuti(retryAfter ?? 900_000)} minuti e letture automatiche ferme.`
+            : "Il RENTRI ha risposto 429, ma il database non ha confermato la pausa. Non riprovare: segnalare subito all'assistenza.",
           data: { rate_limited: true, rentri_response: data }, origine_blocco: "rentri_429",
           retry_after_ms: Math.min(Math.max(retryAfter ?? 900_000, 60_000), 86_400_000), attempts, sent_to_bridge: true,
+          ...(uscitaRegistrata ? {} : { gate_esito_non_registrato: true }),
         }, 429);
       }
 
       // 404 su una lettura: il path alternativo può essere quello corretto (passa anch'esso dal gate).
-      if (!isPost && status === 404 && p < pathsToTry.length - 1) {
+      if (uscitaRegistrata && !isPost && status === 404 && p < pathsToTry.length - 1) {
         console.warn(`[rentri-vps] 404 su ${route.path} → provo path alternativo`);
         continue;
       }
@@ -928,10 +965,9 @@ export async function handleRentriProxy(req: Request, options: HandlerOptions = 
         primaryData = data;
       }
 
-      // Una POST non viene mai ripetuta su un altro alias: dopo un 5xx l'esito remoto è ignoto.
-      if (isPost || status !== 500 || !allowFallback || i === candidates.length - 1) break outer;
-      console.warn(`[rentri-vps] fallback lettura → prossimo alias dopo 500: ${upstream.cliente}`);
-      continue outer;
+      // Non ripetere una richiesta fallita su un altro alias dello stesso issuer,
+      // neppure per le GET dopo un 5xx. Resta il solo 404 su un path distinto.
+      break outer;
     }
 
   }
