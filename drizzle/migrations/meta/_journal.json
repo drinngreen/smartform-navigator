@@ -134,6 +134,34 @@
       "when": 1797267871243,
       "tag": "0018_firma_personale_destinatario_fir_chiuso",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1797589813631,
+      "tag": "0019_indice_ricerca_storico_bozze_cartacei",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1797590082120,
+      "tag": "0020_lettura_indicizzata_storico_bozze_cartacei",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1797590253862,
+      "tag": "0021_numero_formulario_indicizzato_storico",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1797590406121,
+      "tag": "0022_rimuovi_controllo_storico_superato",
+      "breakpoints": true
     }
   ]
 }

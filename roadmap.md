@@ -123,3 +123,4 @@
 - [x] Distinguere pallino rete bridge dalla sospensione Multy, senza riaprire i tentativi RENTRI.
 - [x] Verifica generale e controllo browser senza scritture operative: 332 test e 5/5 rotte OK.
 - [x] Rendere la tendina delle bozze visibile anche nella scelta cartaceo della scheda Nuovo aperta dall'utente; verifica autenticata completata.
+- [x] Correggere il timeout dello storico nella tendina cartacei usando il numero indicizzato, mantenendo l'esclusione dei numeri già utilizzati.

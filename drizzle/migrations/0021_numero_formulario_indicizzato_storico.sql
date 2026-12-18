@@ -1,0 +1,2 @@
+ALTER TABLE public.rentri_operazioni ADD COLUMN IF NOT EXISTS fir_numero_storico text GENERATED ALWAYS AS (substring(regexp_replace(replace(upper(rentri_path), '%20', ''), '[^A-Z0-9]', '', 'g') from '([A-Z]{5}[0-9]{6}[A-Z]{2})')) STORED;
+CREATE INDEX IF NOT EXISTS idx_rentri_operazioni_fir_numero_storico ON public.rentri_operazioni (fir_numero_storico) WHERE http_status >= 200 AND http_status < 300;

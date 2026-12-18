@@ -6524,6 +6524,7 @@ export type Database = {
           error_code: string | null
           error_message: string | null
           esito_finale: string
+          fir_numero_storico: string | null
           http_status: number | null
           id: string
           identificativo_rentri: string | null
@@ -6546,6 +6547,7 @@ export type Database = {
           error_code?: string | null
           error_message?: string | null
           esito_finale?: string
+          fir_numero_storico?: never
           http_status?: number | null
           id?: string
           identificativo_rentri?: string | null
@@ -6567,6 +6569,7 @@ export type Database = {
           error_code?: string | null
           error_message?: string | null
           esito_finale?: string
+          fir_numero_storico?: never
           http_status?: number | null
           id?: string
           identificativo_rentri?: string | null

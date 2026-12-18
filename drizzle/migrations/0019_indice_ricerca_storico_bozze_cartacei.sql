@@ -1,0 +1,2 @@
+CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA extensions;
+CREATE INDEX IF NOT EXISTS idx_rentri_operazioni_path_trgm ON public.rentri_operazioni USING gin (rentri_path extensions.gin_trgm_ops) WHERE http_status >= 200 AND http_status < 300;

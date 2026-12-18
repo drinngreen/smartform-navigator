@@ -155,31 +155,25 @@ export async function caricaBozzeUsabiliCartaceo(
     for (const p of (pool.data ?? []) as any[]) serbatoio.set(normNumeroFir(p.fir_number), String(p.status ?? ""));
   }
 
-  // Letture riuscite del RENTRI che citano il numero: il formulario esiste già sul RENTRI.
-  for (const gruppo of aBlocchi(numeri, 15)) {
-    const filtro = gruppo
-      .map((n) => {
-        const m = n.match(NUMERO_VALIDO)!;
-        return `rentri_path.ilike.*${m[1]}*${m[2]}*${m[3]}*`;
-      })
-      .join(",");
-    const { data, error } = await (supabase as any)
-      .from("rentri_operazioni")
-      .select("rentri_path")
-      .gte("http_status", 200)
-      .lt("http_status", 300)
-      .or(filtro)
-      .limit(1000);
-    if (error) throw error;
-    for (const r of (data ?? []) as any[]) {
-      const testo = normNumeroFir(decodeURIComponentSicuro(String(r.rentri_path ?? "")));
-      for (const n of gruppo) if (testo.includes(n)) impegnati.add(n);
+  // Controlla lo storico solo per i numeri rimasti: cercare anche quelli già
+  // esclusi rendeva la query troppo pesante e annullava l'intero elenco.
+  const rimaste = selezionaBozzeUsabili(candidate, impegnati, serbatoio);
+  for (const gruppo of aBlocchi(rimaste.map((b) => b.numero), 40)) {
+    for (let da = 0; ; ) {
+      const { data, error } = await supabase.from("rentri_operazioni")
+        .select("fir_numero_storico")
+        .gte("http_status", 200)
+        .lt("http_status", 300)
+        .in("fir_numero_storico", gruppo)
+        .order("id", { ascending: true })
+        .range(da, da + 999);
+      if (error) throw error;
+      if (!data?.length) break;
+      for (const r of data) impegnati.add(r.fir_numero_storico);
+      da += data.length;
     }
   }
 
   return selezionaBozzeUsabili(candidate, impegnati, serbatoio);
 }
 
-function decodeURIComponentSicuro(v: string): string {
-  try { return decodeURIComponent(v); } catch { return v; }
-}
