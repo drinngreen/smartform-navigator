@@ -13,6 +13,7 @@ import { RENTRIDemoTestHub } from "@/components/superadmin/RENTRIDemoTestHub";
 import { SocialModerationSection } from "@/components/superadmin/SocialModerationSection";
 import { DemoAppSection } from "@/components/superadmin/DemoAppSection";
 import { healthCheck as vpsHealthCheck } from "@/lib/rentriSuperApi";
+import { ETICHETTA_COLLEGAMENTO_RENTRI, COLORE_COLLEGAMENTO_RENTRI, type StatoCollegamentoRentri } from "@/lib/rentriStatoCollegamento";
 import logoDragon from "@/assets/logo-dragon.png";
 
 const TENANTS = [
@@ -33,7 +34,7 @@ export default function SuperAdminDashboard() {
   const navigate = useNavigate();
   const [activeTenant, setActiveTenant] = useState(TENANTS[0]);
   const [showTenantMenu, setShowTenantMenu] = useState(false);
-  const [bridgeUp, setBridgeUp] = useState<boolean | null>(null);
+  const [bridgeUp, setBridgeUp] = useState<StatoCollegamentoRentri | null>(null);
 
   useEffect(() => {
     if (!isLoading) {
@@ -45,7 +46,7 @@ export default function SuperAdminDashboard() {
   }, [user, isAdmin, isLoading, navigate]);
 
   useEffect(() => {
-    vpsHealthCheck().then((r) => setBridgeUp(r.ok));
+    vpsHealthCheck().then((r) => setBridgeUp(r.stato));
   }, []);
 
   const handleLogout = async () => {
@@ -112,8 +113,8 @@ export default function SuperAdminDashboard() {
           {/* Backend status */}
           <div className="flex items-center gap-4 text-xs text-muted-foreground">
             <div className="flex items-center gap-2">
-              <span className={`w-2 h-2 rounded-full ${bridgeUp === true ? "bg-green-500" : bridgeUp === false ? "bg-red-500" : "bg-yellow-500 animate-pulse"}`} />
-              Bridge RENTRI {bridgeUp === true ? "Online" : bridgeUp === false ? "Offline" : "..."}
+              <span className={`w-2 h-2 rounded-full ${bridgeUp ? COLORE_COLLEGAMENTO_RENTRI[bridgeUp] : "bg-yellow-500 animate-pulse"}`} />
+              Collegamento RENTRI Multyproget: {bridgeUp ? ETICHETTA_COLLEGAMENTO_RENTRI[bridgeUp] : "..."}
             </div>
           </div>
         </div>

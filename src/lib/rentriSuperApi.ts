@@ -1,3 +1,4 @@
+import { statoCollegamentoRentri } from "@/lib/rentriStatoCollegamento";
 /**
  * RENTRI Super Admin API — routes through VPS proxy.
  */
@@ -73,8 +74,8 @@ export async function healthCheck() {
       tipo_operazione: "LISTA_BLOCCHI",
       payload: {},
     });
-    return { ok: res.success, status: res.status };
-  } catch { return { ok: false, status: 0 }; }
+    return { ok: res.success, status: res.status, stato: statoCollegamentoRentri(res) };
+  } catch { return { ok: false, status: 0, stato: "offline" as const }; }
 }
 
 export async function richiestaVidimazione(societaId: string, quantita: number) {

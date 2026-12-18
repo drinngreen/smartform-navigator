@@ -18,7 +18,7 @@ import {
   type RentriCliente,
   type RentriVpsResponse,
 } from "@/lib/rentriVpsApi";
-import { healthCheck as vpsHealthCheck } from "@/lib/rentriSuperApi";
+import { statoCollegamentoRentri, ETICHETTA_COLLEGAMENTO_RENTRI, COLORE_COLLEGAMENTO_RENTRI, type StatoCollegamentoRentri } from "@/lib/rentriStatoCollegamento";
 import {
   caricaMovimentiCandidati,
   mapMovimentiToRentri,
@@ -150,7 +150,7 @@ export default function MNRentriConsolePage() {
     DESTINAZIONI_FORMULARIO.find((d) => d.id === destFormulario) ?? DESTINAZIONI_FORMULARIO[0];
 
   /* ── Stato RENTRI ── */
-  const [vpsUp, setVpsUp] = useState<boolean | null>(null);
+  const [statoBridge, setStatoBridge] = useState<StatoCollegamentoRentri | null>(null);
   const [blocchi, setBlocchi] = useState<Record<string, unknown>[]>([]);
   const [loadingStato, setLoadingStato] = useState(false);
   const [result, setResult] = useState<RentriVpsResponse | null>(null);
@@ -174,15 +174,15 @@ export default function MNRentriConsolePage() {
     setLoadingStato(true);
     setResult(null);
     try {
-      const health = await vpsHealthCheck();
-      setVpsUp(!!health?.ok);
+      // Una sola lettura, della società di questa console: lo stato non dipende dall'altra società.
       const res = await listaBlocchi(cliente);
+      setStatoBridge(statoCollegamentoRentri(res));
       setResult(res);
       const raw = res.data as any;
       const list = Array.isArray(raw) ? raw : raw?.blocchi ?? raw?.items ?? raw?.content ?? [];
       setBlocchi(Array.isArray(list) ? filtraBlocchiPerCliente(list, configKey) : []);
     } catch (e: any) {
-      setVpsUp(false);
+      setStatoBridge("offline");
       toast.error(`Errore stato RENTRI: ${e.message}`);
     } finally {
       setLoadingStato(false);
@@ -568,11 +568,11 @@ export default function MNRentriConsolePage() {
         <div className="flex flex-wrap items-center gap-3 p-4 rounded-xl bg-card/60 border border-border/30">
           <span
             className={`h-2.5 w-2.5 rounded-full ${
-              vpsUp === true ? "bg-green-400 animate-pulse" : vpsUp === false ? "bg-red-500" : "bg-yellow-400"
+              statoBridge ? COLORE_COLLEGAMENTO_RENTRI[statoBridge] : "bg-yellow-400"
             }`}
           />
           <span className="text-sm text-muted-foreground">
-            Bridge RENTRI: <strong className="text-foreground">{vpsUp === true ? "Online" : vpsUp === false ? "Offline" : "..."}</strong>
+            Collegamento RENTRI {configKey === "niyol" ? "Niyol" : "Multyproget"}: <strong className="text-foreground">{statoBridge ? ETICHETTA_COLLEGAMENTO_RENTRI[statoBridge] : "..."}</strong>
           </span>
           <span className="text-xs text-muted-foreground">CF: {RENTRI_ISSUERS[configKey]}</span>
           <span className="text-xs text-muted-foreground">U.L.: {RENTRI_UNITA_LOCALI[configKey]}</span>
