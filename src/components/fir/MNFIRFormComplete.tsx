@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import { useLocation } from "react-router-dom";
 import { supabase } from "@/lib/supabaseClient";
 import { registraAnagraficheConAvviso } from "@/lib/anagraficaAutoRegistrazione";
-import { resolveWorkflowStatus, isFalseSubmitted } from "@/lib/firWorkflowStatus";
+import { resolveWorkflowStatus, isFalseSubmitted, hasRentriEmission } from "@/lib/firWorkflowStatus";
 import { classifyRentriDeparture } from "@/lib/rentriFirStatus";
 
 import { Save, Send, Plus, ChevronDown, ChevronRight, FileText, Shield, MapPin, Scale, Search, Download, Eraser, Receipt, RotateCcw, Printer, CheckCircle2 } from "lucide-react";
@@ -858,6 +858,10 @@ export function MNFIRFormComplete({ tenantId, mnContext, firFormId, draftData, i
         editingFirId: data.id,
         workflowStatus: resolveWorkflowStatus(data.status, data.form_data),
       });
+      // Bozza mai arrivata al RENTRI aperta dalla sezione cartacei: diventa cartacea.
+      if (initialFormato === "cartaceo" && !forceRentriDigital && !hasRentriEmission(data.form_data)) {
+        useMNFIRStore.setState((st) => ({ data: { ...st.data, formatoFir: "cartaceo" } }));
+      }
       if (isFalseSubmitted(data.status, data.form_data)) {
         toast.warning("Questo formulario non è mai partito verso il RENTRI: puoi correggerlo e reinviarlo.");
       }

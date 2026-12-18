@@ -1,28 +1,165 @@
 import { useState } from "react";
-import { Printer, X } from "lucide-react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { FileEdit, Loader2, Printer, RefreshCw, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { MNFIRFormComplete } from "@/components/fir/MNFIRFormComplete";
+import { supabase } from "@/lib/supabaseClient";
+import { caricaBozzeUsabiliCartaceo, type BozzaUsabile } from "@/lib/bozzeUsabiliCartaceo";
+import { hasRentriEmission } from "@/lib/firWorkflowStatus";
+import { printOfficialFir } from "@/lib/firOfficialPrint";
+import { useFormulariInTempoReale } from "@/hooks/useFormulariInTempoReale";
+
+const dataIt = (v: string) => {
+  const m = String(v).match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : v;
+};
+const numeroLeggibile = (n: string) => n.replace(/^([A-Z]{5})(\d{6})([A-Z]{2})$/, "$1 $2 $3");
+const etichetta = (b: BozzaUsabile) =>
+  `${numeroLeggibile(b.numero)} · bozza del ${dataIt(b.created_at)}` +
+  (b.compilata ? ` · ${[b.produttore_denominazione, b.codice_eer].filter(Boolean).join(" · ")}` : " · vuota");
 
 /**
- * Compilazione di un nuovo FIR cartaceo dall'ufficio: stesso modulo standard,
- * già impostato su "cartaceo" (salva e stampa, nessun invio al RENTRI).
+ * Formulari cartacei dall'ufficio: nuovo formulario oppure una bozza mai arrivata
+ * al RENTRI (numero inutilizzato) da compilare e stampare. Nessun invio al RENTRI.
  */
 export function NuovoFirCartaceoBox({ tenantId, mnContext }: { tenantId: string; mnContext: "multyproget" | "niyol" }) {
-  const [aperto, setAperto] = useState(false);
-  if (!aperto) {
+  const [aperto, setAperto] = useState<null | "nuovo" | string>(null);
+  const [scelta, setScelta] = useState("");
+  const [stampando, setStampando] = useState(false);
+  const qc = useQueryClient();
+  const chiave = ["bozze-usabili-cartaceo", tenantId];
+
+  const bozze = useQuery({
+    queryKey: chiave,
+    queryFn: () => caricaBozzeUsabiliCartaceo(tenantId, mnContext),
+    staleTime: 30_000,
+    retry: false,
+  });
+  // Stesso elenco su tutti i PC: una bozza scelta da un ufficio sparisce agli altri.
+  useFormulariInTempoReale(() => { if (!stampando && !aperto) void qc.invalidateQueries({ queryKey: chiave }); });
+
+  const elenco = bozze.data ?? [];
+  const selezionata = elenco.find((b) => b.id === scelta) ?? null;
+
+  const stampa = async () => {
+    if (!selezionata) return;
+    setStampando(true);
+    try {
+      const { data: riga, error } = await supabase.from("fir_forms").select("*").eq("id", selezionata.id).maybeSingle();
+      if (error) throw error;
+      if (!riga || (riga as any).deleted_by_user) throw new Error("Bozza non più disponibile");
+      if (String((riga as any).status) !== "bozza" || hasRentriEmission((riga as any).form_data)) {
+        throw new Error("Questa bozza nel frattempo è stata inviata al RENTRI: scegline un'altra");
+      }
+      const ok = await printOfficialFir({
+        draft: riga as any,
+        numeroFir: (riga as any).numero_fir,
+        cliente: mnContext === "niyol" ? "niyol" : "multy",
+      });
+      if (!ok) { toast.error("Consenti i popup per stampare il formulario"); return; }
+      // Solo dopo la stampa il numero diventa cartaceo e non viene più proposto.
+      const { error: errSalva } = await supabase
+        .from("fir_forms")
+        .update({ form_data: { ...(((riga as any).form_data as Record<string, any>) ?? {}), formato_fir: "cartaceo" } } as any)
+        .eq("id", selezionata.id);
+      if (errSalva) throw errSalva;
+      toast.success(`Formulario ${numeroLeggibile(selezionata.numero)} pronto per la stampa: ora è tra i cartacei`);
+      setScelta("");
+      await qc.invalidateQueries({ queryKey: chiave });
+    } catch (e: any) {
+      const msg = String(e?.message ?? "errore sconosciuto");
+      toast.error(
+        /QR ufficiale/i.test(msg)
+          ? "Stampa non riuscita: il codice QR di vidimazione si legge dal RENTRI e in questo momento il RENTRI non lo restituisce per questa società. Il formulario non è stato modificato."
+          : "Stampa non riuscita: " + msg,
+        { duration: 12000 },
+      );
+    } finally {
+      setStampando(false);
+    }
+  };
+
+  if (aperto) {
     return (
-      <Button onClick={() => setAperto(true)} className="gap-2 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30 border border-amber-500/40">
-        <Printer className="h-4 w-4" /> Nuovo FIR cartaceo (compila e stampa)
-      </Button>
+      <div className="rounded-2xl border border-amber-500/30 bg-card/60 p-4 space-y-3">
+        <div className="flex items-center justify-between">
+          <p className="text-sm font-semibold text-amber-300">
+            {aperto === "nuovo" ? "Nuovo FIR cartaceo" : `FIR cartaceo da bozza ${selezionata ? numeroLeggibile(selezionata.numero) : ""}`}
+          </p>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => { setAperto(null); setScelta(""); void qc.invalidateQueries({ queryKey: chiave }); }}
+            className="gap-1"
+          >
+            <X className="h-4 w-4" /> Chiudi
+          </Button>
+        </div>
+        {aperto === "nuovo" ? (
+          <MNFIRFormComplete tenantId={tenantId} mnContext={mnContext} creationMode initialFormato="cartaceo" />
+        ) : (
+          <MNFIRFormComplete key={aperto} tenantId={tenantId} mnContext={mnContext} firFormId={aperto} initialFormato="cartaceo" />
+        )}
+      </div>
     );
   }
+
   return (
     <div className="rounded-2xl border border-amber-500/30 bg-card/60 p-4 space-y-3">
-      <div className="flex items-center justify-between">
-        <p className="text-sm font-semibold text-amber-300">Nuovo FIR cartaceo</p>
-        <Button size="sm" variant="ghost" onClick={() => setAperto(false)} className="gap-1"><X className="h-4 w-4" /> Chiudi</Button>
+      <div>
+        <p className="text-sm font-semibold text-amber-300">Usa una bozza mai arrivata al RENTRI come formulario cartaceo</p>
+        <p className="text-xs text-muted-foreground">
+          Numeri mai inviati e mai comparsi in registri, movimenti o letture del RENTRI, dalla bozza più vecchia.
+        </p>
       </div>
-      <MNFIRFormComplete tenantId={tenantId} mnContext={mnContext} creationMode initialFormato="cartaceo" />
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="min-w-[280px] flex-1 max-w-xl">
+          <select
+            aria-label="Bozze mai arrivate al RENTRI"
+            value={selezionata ? scelta : ""}
+            onChange={(e) => setScelta(e.target.value)}
+            disabled={bozze.isLoading || elenco.length === 0}
+            className="h-11 w-full rounded-md border border-amber-500/40 bg-input px-3 text-sm text-foreground disabled:opacity-60"
+          >
+            <option value="">
+              {bozze.isLoading ? "Cerco le bozze inutilizzate…"
+                : bozze.isError ? "Elenco non disponibile"
+                : elenco.length === 0 ? "Nessuna bozza inutilizzata"
+                : `Scegli una bozza (${elenco.length} disponibili, dalla più vecchia)`}
+            </option>
+            {elenco.map((b) => (
+              <option key={b.id} value={b.id}>{etichetta(b)}</option>
+            ))}
+          </select>
+        </div>
+        <Button
+          onClick={() => void stampa()}
+          disabled={!selezionata || stampando}
+          className="h-11 gap-2 px-6 text-base font-semibold bg-amber-500 text-black hover:bg-amber-400"
+        >
+          {stampando ? <Loader2 className="h-5 w-5 animate-spin" /> : <Printer className="h-5 w-5" />} STAMPA FORMULARIO
+        </Button>
+        <Button
+          variant="outline"
+          onClick={() => selezionata && setAperto(selezionata.id)}
+          disabled={!selezionata || stampando}
+          className="h-11 gap-2 border-amber-500/40 text-amber-200 hover:bg-amber-500/10"
+        >
+          <FileEdit className="h-4 w-4" /> Apri e compila
+        </Button>
+        <Button variant="ghost" size="sm" onClick={() => void bozze.refetch()} disabled={bozze.isFetching} className="gap-1">
+          {bozze.isFetching ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />} Aggiorna
+        </Button>
+      </div>
+      {bozze.isError && (
+        <p className="text-xs text-red-300">
+          Non riesco a controllare se i numeri sono già stati usati, quindi non ne propongo nessuno: {String((bozze.error as any)?.message ?? "")}
+        </p>
+      )}
+      <Button onClick={() => setAperto("nuovo")} variant="outline" className="gap-2 border-amber-500/40 text-amber-200 hover:bg-amber-500/10">
+        <Printer className="h-4 w-4" /> Nuovo FIR cartaceo (compila e stampa)
+      </Button>
     </div>
   );
 }
