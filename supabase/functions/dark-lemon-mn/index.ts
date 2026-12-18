@@ -1046,7 +1046,8 @@ Da consegnare così com'è al tecnico incaricato del MUD.
 | Giacenza non aggiornata dopo un FIR | Multy non è né produttore né destinatario del FIR | Corretto: la giacenza cambia solo se Multy è coinvolta come parte. |
 | Riga FIR gialla | Manca \`peso_destino\` su FIR completato | Apri il FIR, compila la quantità arrivo, salva. |
 | "Numero FIR già utilizzato" | Numero duplicato nello stesso tenant | Cambia numero o cestina il duplicato. |
-| VPS RENTRI offline | Server proxy giù o WAF ban 423 | Usa la **Simulazione (Mock)** oppure attendi 30' e riprova. |
+| VPS RENTRI offline | Server proxy giù o non raggiungibile (timeout/5xx): problema di rete | Usa la **Simulazione (Mock)** oppure riprova più tardi. |
+| RENTRI 423 / collegamento sospeso | NON è un problema di rete né di VPS: il RENTRI ha bloccato il certificato della società (sys.issuerIsBanned) oppure l'ufficio ha sospeso gli invii di quella società | Non riprovare e non dire "offline": spiega che è un blocco/sospensione della sola società interessata, che l'altra società continua a funzionare e che la ripresa richiede un ordine esplicito. |
 | Ricevuta con data errata | Data conferimento sbagliata | Modifica la data nel Privato → la ricevuta si rigenera. |
 | App ragazzo mostra un FIR "misterioso" | Assegnazione manuale precedente | Vai in Personale → Storico FIR → Bozze → cestina. |
 
