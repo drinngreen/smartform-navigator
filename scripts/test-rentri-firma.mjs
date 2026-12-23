@@ -27,18 +27,18 @@ registerHooks({ resolve(specifier, context, next) {
   if (specifier.startsWith("@/")) return { url: pathToFileURL(resolve("src", specifier.slice(2) + ".ts")).href, shortCircuit: true };
   return next(specifier, context);
 }});
-const { startDepartureXfirFlow, STATO_FIRMABILE, STATO_PARTITO } = await import("../src/lib/rentriXfirPartenza.ts");
+const { startDepartureXfirFlow, STATO_FIRMABILE, STATO_PARTITO, SIGN_ALGO_ECDSA_SHA256 } = await import("../src/lib/rentriXfirPartenza.ts");
 const { azzeraCodaRentri, inviaOperazioneRentriCustom } = await import("../src/lib/rentriVpsApi.ts");
 const ok = (data, extra = {}) => ({ success: true, status: 200, sent_to_bridge: true, data, ...extra });
 const firmaBase = () => [
   ok({ stato: STATO_FIRMABILE }),
-  ok({ credentials: [{ credentials_id: "TEST-DEVICE" }] }),
-  ok({ cert: { certificates: ["PUBLIC-CERTIFICATE-TEST"] }, key: { algo: ["TEST-ALGO"] }, description: "Test" }),
+  ok({ credentials_ids: ["TESTDEV01"], credentials_infos: [{ credentials_id: "TESTDEV01", description: "Test" }], only_valid: true }),
+  ok({ cert: { status: "Valid", certificates: ["PUBLIC-CERTIFICATE-TEST"], valid_from: new Date(Date.now() - 86400000).toISOString(), valid_to: new Date(Date.now() + 86400000).toISOString() }, key: { status: "Enabled", algo: [SIGN_ALGO_ECDSA_SHA256] }, description: "Test" }),
   ok({ digest_to_sign: "DIGEST-TEST", token: "TOKEN-TEST" }),
   ok({ handle: "HANDLE-TEST", sad: "SAD-TEST", expires_in: 120 }),
 ];
 const completa = () => [
-  ok({ status: "confirmed", sad: "SAD-TEST" }), ok({ signatures: ["SIGNATURE-TEST"] }),
+  ok({ handle: "HANDLE-TEST", expires_in: 60, sad: "SAD-TEST" }), ok({ signatures: ["SIGNATURE-TEST"] }),
   ok({ transazione_id: "TEST-TX" }, { status: 202 }),
   ok({ errore: false }), ok({ stato: STATO_PARTITO }),
 ];
@@ -91,7 +91,7 @@ test("credenziale richiesta assente: nessun fallback automatico alla prima", asy
   assert.equal(calls.length, 2);
 });
 test("più dispositivi: selezione esplicita, nessun invio in caso di annullamento", async () => {
-  reset([firmaBase()[0], ok({ credentials: ["A", "B"] })]);
+  reset([firmaBase()[0], ok({ credentials_ids: ["TESTDEV01", "TESTDEV02"] })]);
   assert.equal((await startDepartureXfirFlow({ ...opts, scegliCredenziale: async () => null })).ok, false);
   assert.equal(calls.length, 2);
 });
@@ -130,4 +130,40 @@ test("FIR già partito: una sola lettura fresca, zero POST", async () => {
   assert.equal((await startDepartureXfirFlow(opts)).ok, true);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].rentri_method, "GET");
+});
+
+test("authorize-check 202 è pendente anche con SAD: nessun sign-hash", async () => {
+  reset([...firmaBase(), ok({ handle: "HANDLE-TEST", sad: "SAD-TEST" }, { status: 202 })]);
+  assert.equal((await startDepartureXfirFlow(opts)).ok, false);
+  assert.equal(calls.length, 6);
+});
+for (const check of [{ handle: "HANDLE-DIVERSO", sad: "SAD-TEST" }, { handle: "HANDLE-TEST" }, { sad: "SAD-TEST", expires_in: 0 }]) {
+  test("authorize-check 200 con dati incoerenti: " + JSON.stringify(check), async () => {
+    reset([...firmaBase(), ok(check)]);
+    assert.equal((await startDepartureXfirFlow(opts)).ok, false);
+    assert.equal(calls.length, 6);
+  });
+}
+for (const stato of ["Expired", "Revoked", "Suspended"]) {
+  test("certificato di firma " + stato + ": stop prima dell'hash", async () => {
+    const base = firmaBase().slice(0, 3);
+    base[2].data.cert.status = stato;
+    reset(base);
+    assert.equal((await startDepartureXfirFlow(opts)).ok, false);
+    assert.equal(calls.length, 3);
+  });
+}
+test("certificato fuori validità temporale: stop prima dell'hash", async () => {
+  const base = firmaBase().slice(0, 3);
+  base[2].data.cert.valid_to = new Date(Date.now() - 1000).toISOString();
+  reset(base);
+  assert.equal((await startDepartureXfirFlow(opts)).ok, false);
+  assert.equal(calls.length, 3);
+});
+test("chiave disabilitata: stop prima dell'hash", async () => {
+  const base = firmaBase().slice(0, 3);
+  base[2].data.key.status = "Disabled";
+  reset(base);
+  assert.equal((await startDepartureXfirFlow(opts)).ok, false);
+  assert.equal(calls.length, 3);
 });

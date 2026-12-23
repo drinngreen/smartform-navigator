@@ -13,13 +13,13 @@ Riutilizzo del flusso di firma di partenza già presente in `rentriXfirPartenza.
 ## Verifiche prima di merge/deploy
 1. Eseguire build/typecheck e suite di regressione completa del repository; collaudare la schermata Multy con un FIR di prova, da bozza a emesso e poi con firma mancante. Verificare anche la riapertura di un FIR già emesso, i QR, gli arrivi, il cartaceo e gli altri tenant. Nessuna modifica alle scritture contabili.
 2. La produzione usa un bridge VPS separato. Verificare il suo sorgente/configurazione: consentire esclusivamente le rotte ufficiali necessarie di firma remota (non un wildcard o la disabilitazione del gate); verificare autenticazione, isolamento del tenant, redazione log, limitazione delle destinazioni e le risposte reali. Confermare che solo gli utenti autorizzati di Multy possano invocare le credenziali Multy. Non modificare la VPS senza approvazione di rollout.
-3. Verificare nella documentazione OpenAPI aggiornata del RENTRI (ambiente demo) il percorso e schema esatto di authorize-check, sign-hash e acquisizione-firma, compresi i valori positivi dello stato della conferma. Il materiale formativo del 25/09/2025 cita /credentials/sign-hash, mentre il flusso preesistente usa /signatures/sign-hash: non scegliere o provare percorsi alternativi automaticamente. In caso di discordanza aggiornare una sola rotta dopo verifica ufficiale.
+3. Verificata la documentazione interattiva CA DEMO v1.0.20261221-1158: `GET /credentials/authorize-check/{handle}` restituisce 200 con SAD/handle/expires_in dopo conferma oppure 202 in attesa; nessun campo status obbligatorio. `POST /signatures/sign-hash` è il percorso corrente, algoritmo ECDSAWithSHA256. `credentials/info` fornisce key.status, cert.status e date: la credenziale deve essere valida e abilitata. `credentials/list` fornisce credentials_ids e credentials_infos. La codifica del flusso segue questi contratti. Verificare ancora corrispondenza con PRODUZIONE, le rotte formulari (hash/acquisizione) e disponibilità del servizio per Multy. Non provare percorsi alternativi automaticamente.
 4. Verificare la credenziale associata al dispositivo autorizzato nel portale RENTRI e la validità/revoca del certificato. Nessun PIN, chiave privata, token o attivazione di dispositivo nel repository.
 5. Con un FIR di test e un operatore sul dispositivo abilitato, provare l'intera sequenza in demo; verificare il caso di credenziale scaduta, due dispositivi, timeout, 423/429, conferma rifiutata, 202 pendente, cancellazione e due PC sullo stesso FIR. Il gate protegge le singole richieste e il client impedisce due sessioni simultanee nella stessa scheda; prima di attivare su più PC serve anche un lock di sessione persistente per issuer/FIR, senza scadenza automatica per un esito incerto, con rilascio dopo verifica ufficiale. Nessuna sonda reale senza nuova autorizzazione.
 6. Rollout controllato inizialmente a Multy, reversibile, nessun bypass di FIRMA_API_ATTIVA, nessuna modifica al certificato di interoperabilità installato. Monitorare soltanto log depurati e verificare stato ufficiale prima di qualsiasi nuovo invio.
 
 ## Test isolati
-- `node --experimental-transform-types --test scripts/test-rentri-firma.mjs`: 26 scenari. Node 24, mock di Supabase e rete vietata.
+- `node --experimental-transform-types --test scripts/test-rentri-firma.mjs`: 35 scenari. Node 24, mock di Supabase e rete vietata.
 - Suite `supabase/functions/rentri-vps-proxy/handler_test.ts`: 32 scenari (eseguiti localmente anche tramite adattatore Node per Deno.test e le asserzioni; nessuna richiesta reale).
 - Non è stato eseguito il build completo, il test visuale o il collaudo DEMO/produzione. Questa PR deve rimanere draft fino ai controlli sopra.
 
@@ -27,3 +27,8 @@ Riutilizzo del flusso di firma di partenza già presente in `rentriXfirPartenza.
 - FAQ "Quali FIR si possono firmare tramite l'APP RENTRI FIR Digitale": https://supporto.rentri.gov.it/aswsWeb/getOnlyFaq?idFaq=N43814&idProduct=RENTRI&userRole=rentriud
 - "Sottoscrizione del FIR digitale (xFIR)": https://supporto.rentri.gov.it/aswsWeb/getOnlyFaq?idFaq=N43244&idProduct=RENTRI&userRole=rentriud
 - Formazione Software House, settembre 2025, diagramma di firma remota, pagina 11: https://api.rentri.gov.it/docs/eventi/Undicesimo-Incontro-Formazione-SH-20250919-v1.0.pdf#page=11
+
+- API CA interattiva aggiornata 21/12/2026: https://demoapi.rentri.gov.it/docs?api=ca-rentri&v=v1.0#/paths/credentials-authorize-check-handle/get
+- Specifica sign-hash: https://demoapi.rentri.gov.it/docs?api=ca-rentri&v=v1.0#/paths/signatures-sign-hash/post
+- Specifica credenziali: https://demoapi.rentri.gov.it/docs?api=ca-rentri&v=v1.0#/paths/credentials-info/get
+- Flusso operativo mobile (par. 4): https://demoapi.rentri.gov.it/docs?page=api-flussi-operativi-mobile#4-autorizzazione-credenziali-per-il-2fa-della-firma-remota

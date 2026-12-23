@@ -21,6 +21,7 @@ import {
 } from "@/lib/rentriVpsApi";
 
 export const HASH_ALGO_SHA256 = "2.16.840.1.101.3.4.2.1";
+export const SIGN_ALGO_ECDSA_SHA256 = "1.2.840.10045.4.3.2";
 
 export const STATO_TRASPORTO_INIZIALE = "InserimentoTrasportoIniziale";
 export const STATO_FIRMABILE = "FirmaProduttoreTrasportatoreIniziale";
@@ -161,16 +162,17 @@ export async function listActiveCredentials(
   const s = soggetto(cliente, cf, ul);
   const path =
     `/ca-rentri/v1.0/credentials/list?identificativo_soggetto=${s.cf}` +
-    `&num_iscr_sito=${s.ul}&only_valid=true&cert_info=true`;
+    `&num_iscr_sito=${s.ul}&only_valid=true&credential_info=true&auth_info=true&certificates=None`;
   const res = await inviaOperazioneRentriCustom(cliente, "GET", path, null, { fresco: true });
   const d = asRecord(res.data);
-  const lista: unknown[] = Array.isArray(d.credentials)
-    ? d.credentials
-    : Array.isArray(d.credentials_ids)
-      ? d.credentials_ids
-      : Array.isArray(res.data)
-        ? (res.data as unknown[])
-        : [];
+  // Official CSC list schema: credentials_ids and optional credentials_infos.
+  // Never pick a device from a list explicitly marked as not limited to valid credentials.
+  const infoLista = Array.isArray(d.credentials_infos) ? d.credentials_infos : [];
+  const ids = Array.isArray(d.credentials_ids) ? new Set(d.credentials_ids.map(String)) : null;
+  const lista: unknown[] = d.only_valid === false ? [] : ids
+    ? [...ids].map((id) => infoLista.find((item: unknown) => asRecord(item).credentials_id === id) ?? id)
+    : infoLista.length > 0 ? infoLista
+    : Array.isArray(d.credentials) ? d.credentials : Array.isArray(res.data) ? res.data : [];
 
   const credenziali = lista.map((item) => {
     if (typeof item === "string") return { credentials_id: item, raw: { credentials_id: item } };
@@ -182,7 +184,7 @@ export async function listActiveCredentials(
       auth_expression: r.auth?.expression ? String(r.auth.expression) : undefined,
       raw: r,
     };
-  }).filter((c) => c.credentials_id);
+  }).filter((c) => c.credentials_id.length === 9);
 
   return { path, res, credenziali };
 }
@@ -200,14 +202,20 @@ export async function getCredentialInfo(
   const certificato = certificati.length > 0 ? String(certificati[0]) : "";
   const algos: unknown[] = Array.isArray(d.key?.algo) ? d.key.algo : [];
 
-  const info: XfirCredentialInfo | null = certificato
+  // CA credentials/info identifies revoked, expired and disabled certificates.
+  const dal = Date.parse(String(d.cert?.valid_from ?? ""));
+  const al = Date.parse(String(d.cert?.valid_to ?? ""));
+  const valido = certificato && d.cert?.status === "Valid" && d.key?.status === "Enabled" &&
+    Number.isFinite(dal) && Number.isFinite(al) && dal <= Date.now() && Date.now() < al &&
+    algos.includes(SIGN_ALGO_ECDSA_SHA256);
+  const info: XfirCredentialInfo | null = valido
     ? {
         credentials_id: credentialsId,
         certificato,
-        sign_algo: algos.length > 0 ? String(algos[0]) : "",
+        sign_algo: SIGN_ALGO_ECDSA_SHA256,
         auth_mode: String(d.auth?.mode ?? ""),
         auth_expression: String(d.auth?.expression ?? ""),
-        description: String(d.description ?? d.cert?.subjectDN ?? credentialsId),
+        description: String(d.description ?? d.cert?.subject_dn ?? credentialsId),
         raw: d,
       }
     : null;
@@ -274,14 +282,18 @@ export async function pollAuthorizeCheck(cliente: RentriCliente, handle: string)
   const res = await inviaOperazioneRentriCustom(cliente, "GET", path, null, { fresco: true });
   const d = asRecord(res.data);
   const stato = String(d.status ?? d.stato ?? d.state ?? "").toLowerCase();
-  // Denial, pending and unknown states must not match substrings such as
-  // "not_authorized" or "unconfirmed". Only an affirmative fresh response counts.
+  // Official CA v1.0 API: HTTP 200 = authorization granted, 202 = pending.
+  // Its 200 body has SAD, handle, expires_in, not a mandatory status field.
+  // Reject conflicting legacy fields, a wrong handle and missing SAD.
   const positivi = new Set(["confirmed", "authorized", "confermato", "autorizzato"]);
   const rifiutato = /denied|refus|rifiut|reject|expired|scadut|cancel|annull|not.authoriz|unconfirm/.test(stato);
-  const confermato = ricevutaFresca(res) && !rifiutato &&
-    d.confirmed !== false && d.authorized !== false &&
-    (stato ? positivi.has(stato) : d.confirmed === true || d.authorized === true);
-  return { path, res, confermato, rifiutato, stato, sad: d.sad ? String(d.sad) : "" };
+  const sad = typeof d.sad === "string" ? d.sad.trim() : "";
+  const handleValido = d.handle == null || d.handle === handle;
+  const ttlValido = d.expires_in == null || (Number.isFinite(Number(d.expires_in)) && Number(d.expires_in) > 0);
+  const confermato = ricevutaFresca(res) && res.status === 200 && !!sad &&
+    handleValido && ttlValido && !rifiutato && d.confirmed !== false && d.authorized !== false &&
+    (!stato || positivi.has(stato));
+  return { path, res, confermato, rifiutato, stato, sad };
 }
 
 /* ────────────── 5. Firma remota dell'hash ────────────── */
@@ -299,7 +311,7 @@ export async function signHashRemote(
     sad,
     hashes: [digestToSign],
     sign_algo: signAlgo,
-    hash_algo: HASH_ALGO_SHA256,
+    // ECDSAWithSHA256 already specifies the hashing algorithm (official CA schema).
   };
   const res = await inviaOperazioneRentriCustom(cliente, "POST", path, body);
   const d = asRecord(res.data);
@@ -560,7 +572,7 @@ async function eseguiPartenza(opts: StartDepartureOptions): Promise<XfirResult> 
     logStep(sessione, "credentials-info", "GET", info.path, null, info.res);
     verifica(info.res, "Informazioni credenziale non verificate");
     if (!info.info?.sign_algo) {
-      return fallisci("La credenziale remota non espone alcun certificato: flusso bloccato.", "credentials.certificatoMancante");
+      return fallisci("Certificato remoto non valido, scaduto, revocato, chiave disabilitata o algoritmo non supportato. Firma bloccata.", "credentials.certificatoNonValido");
     }
     sessione.device_description = info.info.description;
 
@@ -599,7 +611,7 @@ async function eseguiPartenza(opts: StartDepartureOptions): Promise<XfirResult> 
     const check = await pollAuthorizeCheck(cliente, auth.handle);
     logStep(sessione, "authorize-check", "GET", check.path, null, check.res);
     verifica(check.res, "Conferma mobile non verificata");
-    const sad = check.confermato && !check.rifiutato ? (check.sad || auth.sad) : "";
+    const sad = check.confermato && !check.rifiutato ? check.sad : "";
     if (!sad || Date.now() >= scadenza) {
       return fallisci("Conferma mobile non verificata o scaduta. Nessuna firma eseguita; controllare sul RENTRI.",
         "sign.sadAutorizzazioneNonConfermata");
