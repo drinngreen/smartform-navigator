@@ -95,6 +95,7 @@ export interface RentriVpsResponse {
   duplicato?: boolean;
   /** true = esito remoto ignoto: verificare sul RENTRI prima di qualsiasi reinvio. */
   esito_incerto?: boolean;
+  gate_esito_non_registrato?: boolean;
 }
 
 const RENTRI_OFFLINE_MESSAGE = "RENTRI momentaneamente non raggiungibile: puoi continuare a compilare, modificare e salvare i FIR localmente.";
@@ -146,6 +147,7 @@ function normalizeRentriResponse(data: unknown): RentriVpsResponse {
       letto_il: typeof record.letto_il === "string" ? record.letto_il : undefined,
       duplicato: record.duplicato === true ? true : undefined,
       esito_incerto: esitoIncerto ? true : undefined,
+      gate_esito_non_registrato: record.gate_esito_non_registrato === true ? true : undefined,
     };
   }
 
@@ -604,13 +606,9 @@ export async function inviaMovimentiRegistroVerificato(
 }
 
 /**
- * Il gateway RENTRI (IIS) restituisce a volte un 502/503/504 istantaneo e transitorio.
- * Si ripete UNA sola volta e solo una lettura (GET) che ha davvero raggiunto il RENTRI:
- * mai una POST (l'esito remoto sarebbe ignoto), mai una richiesta fermata dal controllo
- * centrale, mai dopo un 423/429. La ripetizione passa anch'essa dal controllo centrale.
+ * Un tentativo per operazione, anche per le letture: nessun retry su 502/503/504.
+ * Il gate condiviso decide se la richiesta può raggiungere il bridge.
  */
-const RENTRI_TRANSIENT_STATUS = new Set([502, 503, 504]);
-
 export async function inviaOperazioneRentriCustom(
   cliente: RentriCliente,
   method: RentriMethod,
@@ -618,22 +616,15 @@ export async function inviaOperazioneRentriCustom(
   payload: Record<string, unknown> | null = null,
   opzioni: RentriOpzioniLettura = {},
 ) {
-  const send = () =>
-    inviaOperazioneRentri({
-      cliente,
-      tipo_operazione: "CUSTOM",
-      rentri_method: method,
-      rentri_path: path,
-      payload,
-      ...(method === "GET" && opzioni.background ? { background: true } : {}),
-      ...(method === "GET" && opzioni.fresco ? { fresco: true } : {}),
-    });
-
-  const res = await send();
-  if (method !== "GET" || opzioni.background) return res;
-  if (res.success || res.sent_to_bridge === false || res.origine_blocco || !RENTRI_TRANSIENT_STATUS.has(Number(res.status))) return res;
-  await new Promise((r) => setTimeout(r, 1500));
-  return send();
+  return inviaOperazioneRentri({
+    cliente,
+    tipo_operazione: "CUSTOM",
+    rentri_method: method,
+    rentri_path: path,
+    payload,
+    ...(method === "GET" && opzioni.background ? { background: true } : {}),
+    ...(method === "GET" && opzioni.fresco ? { fresco: true } : {}),
+  });
 }
 
 /** Codice fiscale ufficiale usato come `identificativo_soggetto` nelle API Formulari RENTRI */
@@ -885,3 +876,4 @@ export async function vidimaFIRAsync(
 function extractFirNumbers(data: unknown): string[] {
   return Array.from(collectFirNumbers(data));
 }
+

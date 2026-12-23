@@ -533,3 +533,47 @@ Deno.test("100 chiamate concorrenti: dopo il primo 423 nessuna richiesta accodat
   assertEquals(esiti.filter((r) => r.sent_to_bridge === true).length, 1);
   assertEquals(esiti.filter((r) => r.status === 423 && r.sent_to_bridge === false).length, 99);
 });
+
+
+Deno.test("firma remota: SAD e handle mai nelle tracce, cache o ricevute gate", async () => {
+  const segreto = "SAD-DI-TEST-NON-REALE";
+  const handle = "HANDLE-DI-TEST";
+  const { impl, calls } = mockFetch(() => new Response(JSON.stringify({ sad: segreto, status: "confirmed" }), { status: 200 }));
+  const tracce: unknown[] = [];
+  const gate: RentriGate = {
+    entra: async (p) => {
+      assertEquals(p.fresco, true);
+      assert(!p.path.includes(handle));
+      return { esito: "ok", lease: "firma", attendi_ms: 0 };
+    },
+    esce: async (p) => {
+      assertEquals(p.risposta, null);
+      assertEquals(p.ttlMs, 0);
+      assert(!JSON.stringify(p).includes(segreto));
+      return true;
+    },
+  };
+  const res = await handleRentriProxy(makeReq({ ...GET_BLOCCHI,
+    rentri_path: "/ca-rentri/v1.0/credentials/authorize-check/" + handle,
+  }), { fetchImpl: impl, bridgeUrl: BRIDGE, bridgeKey: KEY, gate, autentica: OK, traccia: async (r) => { tracce.push(r); } });
+  assertEquals(calls.length, 1);
+  assertEquals((await res.json()).data.sad, segreto);
+  assertEquals(tracce.length, 1);
+  assert(!JSON.stringify(tracce).includes(segreto));
+  assert(!JSON.stringify(tracce).includes(handle));
+});
+
+Deno.test("firma remota POST: nessuna ricevuta duplicata con vecchio SAD", async () => {
+  const { impl, calls } = mockFetch(() => new Response("{}", { status: 200 }));
+  const gate: RentriGate = {
+    entra: async () => ({ esito: "duplicato_riuscito", risposta: { sad: "SAD-VECCHIO" }, http_status: 200 }),
+    esce: async () => true,
+  };
+  const res = await handleRentriProxy(makeReq({ ...GET_BLOCCHI, rentri_method: "POST",
+    rentri_path: "/ca-rentri/v1.0/credentials/authorize", payload: { hashes: ["test"] },
+  }), { fetchImpl: impl, bridgeUrl: BRIDGE, bridgeKey: KEY, gate, autentica: OK });
+  const result = await res.json();
+  assertEquals(calls.length, 0);
+  assertEquals(result.duplicato, true);
+  assertEquals(result.data, null);
+});

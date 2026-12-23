@@ -540,6 +540,7 @@ export function MNFIRFormComplete({ tenantId, mnContext, firFormId, draftData, i
   // true quando il RENTRI conosce il formulario ma NON è firmato alla partenza
   // (stato "Inserimento…"): il destinatario non lo vede e resta correggibile.
   const [rentriNonFirmato, setRentriNonFirmato] = useState(false);
+  const [numeroFirDaFirmare, setNumeroFirDaFirmare] = useState<string | null>(null);
   const [rentriFieldErrors, setRentriFieldErrors] = useState<Record<string, string>>({});
   const [loadedFirFormId, setLoadedFirFormId] = useState<string | null>(draftData?.id ?? null);
   const autosaveRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -670,6 +671,12 @@ export function MNFIRFormComplete({ tenantId, mnContext, firFormId, draftData, i
   useEffect(() => {
     const numeroFir = String(d.selectedFirNumber ?? "").trim();
     const giaInviato = store.workflowStatus === "inviato";
+    // When an official emission is already known, don't re-read it just because
+    // workflowStatus changed to "inviato". The signature action checks fresh state.
+    if (rentriNonFirmato && numeroFirDaFirmare === numeroFir) {
+      setIsCheckingOfficialStatus(false);
+      return;
+    }
     // Il controllo serve sia alle bozze (per scoprire un invio già confermato)
     // sia ai formulari già inviati che non hanno ancora il QR ufficiale in mano.
     if (!numeroFir || d.formatoFir === "cartaceo" || (!giaInviato && store.workflowStatus !== "bozza") || (giaInviato && qrCodeData)) {
@@ -706,12 +713,14 @@ export function MNFIRFormComplete({ tenantId, mnContext, firFormId, draftData, i
           // RENTRI: NON è più una bozza (non va reinviato), resta "inviato"
           // con l'avviso di firma mancante.
           setRentriNonFirmato(true);
+          setNumeroFirDaFirmare(numeroFir);
           setOfficialEmissionAt(null);
           setQrCodeData(null);
           if (!giaInviato) useMNFIRStore.setState({ workflowStatus: "inviato" });
           return;
         }
         setRentriNonFirmato(false);
+        setNumeroFirDaFirmare(null);
         if (!numeroConfermato) return;
         if (conferma?.created_at) setOfficialEmissionAt(conferma.created_at);
         const qr = await resolveFirQrDataUrl(numeroConfermato, societaId);
@@ -1256,6 +1265,10 @@ export function MNFIRFormComplete({ tenantId, mnContext, firFormId, draftData, i
       toast.info("Invio già in corso: attendi la risposta del RENTRI");
       return;
     }
+    if (rentriNonFirmato && numeroFirDaFirmare === String(d.selectedFirNumber ?? "").trim()) {
+      toast.info("Il FIR è già registrato sul RENTRI: usa Firma e invia partenza, non emetterlo di nuovo.");
+      return;
+    }
     if (d.formatoFir === "cartaceo") {
       toast.error("Formulario impostato come CARTACEO: nessun invio a RENTRI. Usa la stampa per l'archiviazione.");
       return;
@@ -1326,6 +1339,8 @@ export function MNFIRFormComplete({ tenantId, mnContext, firFormId, draftData, i
         ...(partenzaConfermata ? { workflowStatus: "inviato" as const } : {}),
       });
       if (!partenzaConfermata) {
+        setRentriNonFirmato(true);
+        setNumeroFirDaFirmare(officialNumeroFir);
         toast.warning("Formulario registrato sul RENTRI. La partenza NON è ancora firmata: completa la firma di partenza.");
       }
       if (qrFromFirma && d.selectedFirNumber) {
@@ -1777,41 +1792,20 @@ export function MNFIRFormComplete({ tenantId, mnContext, firFormId, draftData, i
             </div>
           )}
 
-          {store.workflowStatus === 'bozza' && d.formatoFir !== "cartaceo" && !isCheckingOfficialStatus && (
+          {store.workflowStatus === 'bozza' && d.formatoFir !== "cartaceo" && !isCheckingOfficialStatus && !(rentriNonFirmato && numeroFirDaFirmare === String(d.selectedFirNumber ?? "").trim()) && (
             <>
               <button onClick={handleInviaFirma} disabled={isSigning} className="w-full py-4 rounded-2xl bg-gradient-to-r from-yellow-600/80 to-yellow-500/80 text-background font-display text-base tracking-wider hover:opacity-90 transition-all disabled:opacity-50 flex items-center justify-center gap-2 shadow-[0_0_20px_rgba(234,179,8,0.3)]">
                 {isSigning ? <div className="w-5 h-5 border-2 border-background/50 border-t-background rounded-full animate-spin" /> : <Send className="h-5 w-5 icon-led" />}
-                {isSigning ? "INVIO PARTENZA IN CORSO..." : "1 · EMETTI FIR E FIRMA LA PARTENZA"}
+                {isSigning ? "EMISSIONE IN CORSO..." : "EMETTI FIR"}
               </button>
               <p className="text-center text-[10px] font-mono uppercase tracking-wider text-white/50">
                 Primo invio al RENTRI: numero ufficiale e QR validi per i controlli. Registro e giacenze restano fermi.
               </p>
-              {Boolean(String(d.selectedFirNumber ?? "").trim()) && (
-                <PartenzaXfirPanel
-                  cliente={resolveSocietaId(activeTenantId, activeMnContext) as any}
-                  numeroFir={String(d.selectedFirNumber).trim()}
-                  datiTrasporto={{
-                    trasportatore_id: 1,
-                    tipo_trasporto: "Terrestre",
-                    targa_automezzo: String(d.targaAutomezzo ?? "").replace(/\s+/g, "").toUpperCase(),
-                    ...(String(d.targaRimorchio ?? "").trim()
-                      ? { targa_rimorchio: String(d.targaRimorchio).replace(/\s+/g, "").toUpperCase() }
-                      : {}),
-                    conducente: {
-                      nome: String(d.conducenteNomeCognome ?? "").trim().split(/\s+/)[0] ?? "",
-                      cognome: String(d.conducenteNomeCognome ?? "").trim().split(/\s+/).slice(1).join(" "),
-                    },
-                    data_ora_inizio_trasporto:
-                      String(d.oraDataInizioTrasporto ?? "").trim() || new Date().toISOString(),
-                  }}
-                  onPartito={() => useMNFIRStore.setState({ workflowStatus: "inviato" })}
-                />
-              )}
             </>
           )}
 
 
-          {/* Tasto giallo sempre visibile: sul cartaceo «Salva e stampa», sul digitale resta «Emetti FIR e firma la partenza» (sopra) */}
+          {/* Tasto giallo sempre visibile: sul cartaceo «Salva e stampa», sul digitale resta «Emetti FIR» (sopra) */}
           {store.workflowStatus === 'bozza' && d.formatoFir === "cartaceo" && (
             <button onClick={() => void handleSaveAndPrintCartaceo()} disabled={createFIR.isPending || silentSaveFIR.isPending} className="w-full py-3 rounded-2xl bg-amber-500/20 border border-amber-500/50 text-amber-200 font-display text-sm tracking-wider hover:bg-amber-500/30 transition-colors disabled:opacity-50 flex items-center justify-center gap-2">
               <Printer className="h-4 w-4" /> SALVA E STAMPA FIR CARTACEO
@@ -1823,23 +1817,40 @@ export function MNFIRFormComplete({ tenantId, mnContext, firFormId, draftData, i
 
 
 
-          {rentriNonFirmato && store.workflowStatus !== 'chiuso' && (
-            <div className="rounded-2xl border border-amber-500/50 bg-amber-500/10 px-3 py-3 text-center space-y-2">
-              <p className="text-xs font-display uppercase tracking-widest text-amber-300">Inviato al RENTRI · firma partenza da fare sull'app RENTRI</p>
-              <p className="text-[10px] font-mono text-white/70">
-                Il formulario è registrato sul RENTRI: NON reinviarlo. Firma la partenza dall'app RENTRI; il QR comparirà qui appena il RENTRI conferma la firma.
-              </p>
+          {rentriNonFirmato && numeroFirDaFirmare === String(d.selectedFirNumber ?? "").trim() &&
+            !isSigning && d.formatoFir !== "cartaceo" && store.workflowStatus !== "chiuso" && (
+            <div className="space-y-2">
+              <div className="rounded-2xl border border-amber-500/50 bg-amber-500/10 px-3 py-3 text-center">
+                <p className="text-xs font-display uppercase tracking-widest text-amber-300">Registrato al RENTRI · partenza da firmare</p>
+                <p className="text-[10px] font-mono text-white/70">
+                  Non emettere nuovamente questo FIR. Completa la firma di partenza; in caso di dati da correggere, verifica prima lo stato ufficiale.
+                </p>
+              </div>
+              <PartenzaXfirPanel
+                cliente={resolveSocietaId(activeTenantId, activeMnContext) as any}
+                numeroFir={String(d.selectedFirNumber).trim()}
+                onPartito={() => {
+                  setRentriNonFirmato(false);
+                  setNumeroFirDaFirmare(null);
+                  useMNFIRStore.setState({ workflowStatus: "inviato" });
+                  const id = store.editingFirId;
+                  if (id) void silentSaveFIR.mutateAsync({ id, status: "inviato", submitted_at: new Date().toISOString() } as any)
+                    .catch(() => toast.warning("Firma confermata dal RENTRI; sincronizzazione locale da verificare. Non reinviare."));
+                }}
+              />
               <button
                 type="button"
                 onClick={async () => {
+                  if (!window.confirm("Hai verificato sul RENTRI che il FIR non è partito e che i dati devono essere corretti? Non reinviare per un esito incerto.")) return;
                   useMNFIRStore.setState({ workflowStatus: "bozza" });
                   setRentriNonFirmato(false);
+                  setNumeroFirDaFirmare(null);
                   if (store.editingFirId) {
                     try {
                       await silentSaveFIR.mutateAsync({ id: store.editingFirId, status: "bozza" } as any);
-                    } catch { /* la correzione resta comunque possibile a schermo */ }
+                    } catch { /* mantieni il precedente percorso di correzione */ }
                   }
-                  toast.success("Formulario riaperto: correggi i dati e rifai la firma di partenza.");
+                  toast.info("Correggi i dati verificati. Non effettuare un nuovo invio se l'esito precedente è incerto.");
                 }}
                 className="w-full py-3 rounded-xl border border-amber-500/50 bg-amber-500/20 text-amber-100 font-display text-sm tracking-wider hover:bg-amber-500/30 transition-colors"
               >
@@ -1848,7 +1859,7 @@ export function MNFIRFormComplete({ tenantId, mnContext, firFormId, draftData, i
             </div>
           )}
 
-          {store.workflowStatus === 'inviato' && (
+          {store.workflowStatus === 'inviato' && !(rentriNonFirmato && numeroFirDaFirmare === String(d.selectedFirNumber ?? "").trim()) && (
             <>
               {officialEmissionAt && (
                 <div className="rounded-xl border border-primary/30 bg-primary/10 px-3 py-2 text-center text-xs text-foreground">
@@ -2572,3 +2583,4 @@ export function MNFIRFormComplete({ tenantId, mnContext, firFormId, draftData, i
     </div>
   );
 }
+
