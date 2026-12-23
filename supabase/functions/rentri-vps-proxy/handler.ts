@@ -721,6 +721,14 @@ export async function handleRentriProxy(req: Request, options: HandlerOptions = 
       const targetUrl = `${bridgeUrl}/invia-operazione`;
       const isPost = route.method === "POST";
       const canonico = canonicalizzaPath(route.path);
+      // Remote signature operations carry short-lived tokens/SAD and signed digests.
+      // Keep canonical fingerprint for deduplication, but never retain these secrets
+      // in the operation history, cache, database gate receipt or diagnostic paths.
+      const sensibileFirma = /^\/ca-rentri\//i.test(canonico) ||
+        /^\/formulari\/v1\.0\/[^/?]+\/(hash|acquisizione-firma)(?:\?|$)/i.test(canonico);
+      const pathLog = sensibileFirma ? route.path.split("?")[0].replace(/(authorize-check\/)[^/]+/i, "$1[redacted]") : route.path;
+      const frescoOperazione = fresco || sensibileFirma;
+      const payloadLog = sensibileFirma ? null : upstream.payload ?? null;
       const chiave = await sha256Hex(
         isPost ? `${issuer}\nPOST\n${canonico}\n${stableStringify(upstream.payload)}` : `${issuer}\nGET\n${canonico}`,
       );
@@ -736,16 +744,16 @@ export async function handleRentriProxy(req: Request, options: HandlerOptions = 
       let ingresso: EsitoEntrata;
       for (let tentativo = 0; ; tentativo++) {
         ingresso = await gate.entra({
-          issuer, metodo: route.method, chiave, path: canonico,
+          issuer, metodo: route.method, chiave, path: sensibileFirma ? pathLog : canonico,
           semantica: isPost ? chiaveSemantica(issuer, route.path, upstream.payload) : null,
           tipo: tipoOp, priorita: automatica ? 0 : isPost ? 2 : 1,
-          leaseMs: timeoutMs + 10_000, attesaMaxMs: 0, fresco,
+          leaseMs: timeoutMs + 10_000, attesaMaxMs: 0, fresco: frescoOperazione,
         });
 
         if (ingresso.esito === "in_corso") {
           // Una lettura richiesta come fresca non deve riusare una precedente cache,
           // né accodare un secondo accesso identico dopo che il primo termina.
-          if (fresco) break;
+          if (frescoOperazione) break;
           letturaGiaInCorso = true;
         }
 
@@ -762,6 +770,7 @@ export async function handleRentriProxy(req: Request, options: HandlerOptions = 
       }
 
       if (ingresso.esito === "cache") {
+        if (sensibileFirma) return rispostaGate({ esito: "errore_gate" }, issuer, route.method, attempts);
         return json({
           success: true, status: ingresso.http_status ?? 200, mode: "real", error_code: null, data: ingresso.risposta ?? null,
           attempts, sent_to_bridge: false, da_cache: true, letto_il: ingresso.letto_il ?? null,
@@ -770,7 +779,7 @@ export async function handleRentriProxy(req: Request, options: HandlerOptions = 
       if (ingresso.esito === "duplicato_riuscito") {
         // Ricevuta autentica del primo invio: nessun secondo invio al RENTRI.
         return json({
-          success: true, status: ingresso.http_status ?? 200, mode: "real", error_code: null, data: ingresso.risposta ?? null,
+          success: true, status: ingresso.http_status ?? 200, mode: "real", error_code: null, data: sensibileFirma ? null : ingresso.risposta ?? null,
           attempts, sent_to_bridge: false, duplicato: true, origine_blocco: "operazione_duplicata",
           completata_il: ingresso.completata_il ?? null,
         }, 200);
@@ -789,7 +798,7 @@ export async function handleRentriProxy(req: Request, options: HandlerOptions = 
 
       console.log(
         `[rentri-vps] POST ${targetUrl} — cliente=${upstream.cliente}, company=${upstream.company}, ` +
-          `issuer=${upstream.issuer}, tipo=${tipoOp}, rentri_path=${route.path}, ` +
+          `issuer=${upstream.issuer}, tipo=${tipoOp}, rentri_path=${pathLog}, ` +
           `codice_blocco=${upstream.codice_blocco || "N/A"}, bridge_key=${bridgeKey ? "present" : "missing"}` +
           `${ingresso.sonda ? ", SONDA DI RIPRISTINO AUTORIZZATA" : ""}`,
       );
@@ -813,14 +822,14 @@ export async function handleRentriProxy(req: Request, options: HandlerOptions = 
         text = await res.text();
       } catch (fetchErr) {
         const rawMessage = fetchErr instanceof Error ? fetchErr.message : String(fetchErr);
-        const message = sanitizeMessage(rawMessage, bridgeKey);
+        const message = sensibileFirma ? "Errore di comunicazione durante la firma remota" : sanitizeMessage(rawMessage, bridgeKey);
         const mai = certamenteNonInviata(rawMessage);
         const incerta = isPost && !mai;
         console.error("[rentri-vps] CONNECTIVITY:", message);
         await gate.esce({ lease, issuer, metodo: route.method, chiave, esito: mai ? "non_inviata" : "incerta", motivo: message });
         attempts.push({
           cliente: upstream.cliente, company: upstream.company,
-          status: incerta ? 504 : 502, success: false, message, rentri_path: route.path,
+          status: incerta ? 504 : 502, success: false, message, rentri_path: pathLog,
         });
         await traccia({
           cliente: upstream.cliente,
@@ -828,8 +837,8 @@ export async function handleRentriProxy(req: Request, options: HandlerOptions = 
           registro_id: upstream.registro_id || null,
           tipo_operazione: tipoOp,
           rentri_method: route.method,
-          rentri_path: route.path,
-          payload_inviato: upstream.payload ?? null,
+          rentri_path: pathLog,
+          payload_inviato: payloadLog,
           http_status: incerta ? 504 : 502,
           success: false,
           error_code: incerta ? "ESITO_INCERTO" : errorCodeForStatus(502),
@@ -878,9 +887,9 @@ export async function handleRentriProxy(req: Request, options: HandlerOptions = 
 
       const uscitaRegistrata = await gate.esce({
         lease, issuer, metodo: route.method, chiave, esito: "risposta", httpStatus: status,
-        risposta: ok ? data : null,
-        ttlMs: !ok ? 0 : isPost ? finestraDuplicatoMs(route.path, status) : ttlLetturaMs(route.path),
-        retryAfterMs: retryAfter, motivo: sanitizeMessage(msg || text.slice(0, 200), bridgeKey),
+        risposta: ok && !sensibileFirma ? data : null,
+        ttlMs: !ok ? 0 : isPost ? finestraDuplicatoMs(route.path, status) : sensibileFirma ? 0 : ttlLetturaMs(route.path),
+        retryAfterMs: retryAfter, motivo: sensibileFirma ? "Firma remota: HTTP " + status : sanitizeMessage(msg || text.slice(0, 200), bridgeKey),
       });
 
       attempts.push({
@@ -888,15 +897,15 @@ export async function handleRentriProxy(req: Request, options: HandlerOptions = 
         company: upstream.company,
         status,
         success: ok,
-        rentri_path: route.path,
-        ...(msg ? { message: msg } : {}),
+        rentri_path: pathLog,
+        ...(msg && !sensibileFirma ? { message: msg } : {}),
       });
 
       lastStatus = status;
       lastData = data;
       if (i === 0 && p === 0) { primaryStatus = status; primaryData = data; }
 
-      console.log(`[rentri-vps] Risposta bridge: status=${status}, cliente=${upstream.cliente}, rentri_path=${route.path}`);
+      console.log(`[rentri-vps] Risposta bridge: status=${status}, cliente=${upstream.cliente}, rentri_path=${pathLog}`);
 
       const transazioneId = extractTransazioneId(data);
       await traccia({
@@ -905,15 +914,15 @@ export async function handleRentriProxy(req: Request, options: HandlerOptions = 
         registro_id: upstream.registro_id || null,
         tipo_operazione: tipoOp,
         rentri_method: route.method,
-        rentri_path: route.path,
-        payload_inviato: upstream.payload ?? null,
-        risposta: data ?? null,
+        rentri_path: pathLog,
+        payload_inviato: payloadLog,
+        risposta: sensibileFirma ? null : data ?? null,
         transazione_id: transazioneId,
         identificativo_rentri: extractIdentificativoRentri(data),
         http_status: status,
         success: ok,
         error_code: ok ? null : errorCodeForStatus(status),
-        error_message: ok ? null : sanitizeMessage(msg, bridgeKey) || null,
+        error_message: ok ? null : sensibileFirma ? "Firma remota: HTTP " + status : sanitizeMessage(msg, bridgeKey) || null,
         // 202 Accepted non è un successo finale: resta in verifica finché non si controlla il listato
         esito_finale: !ok ? "DA_ANALIZZARE" : status === 202 || transazioneId ? "IN_VERIFICA" : "CONFERMATO",
       });
@@ -999,3 +1008,4 @@ export async function handleRentriProxy(req: Request, options: HandlerOptions = 
     outStatus,
   );
 }
+

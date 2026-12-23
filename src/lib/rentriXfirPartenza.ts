@@ -1,15 +1,14 @@
 /**
  * Firma di partenza xFIR — canale remoto ca-rentri (CON CONFERMA MOBILE).
  *
- * REGOLE NON NEGOZIABILI (imposte dall'operatore, provate in produzione su
- * FIR FRVKM 001315 HL firmato con RENTRI SIGN CA, credentials_id 8UTTEE35E):
+ * REGOLE NON NEGOZIABILI:
  *  - MAI firmare il digest localmente con il certificato di interoperabilità
  *    (multyproget.p12): quel certificato serve solo a autenticare le API.
  *  - MAI chiamare /hash se il FIR non è in FirmaProduttoreTrasportatoreIniziale.
  *  - MAI chiamare /signatures/sign-hash prima della conferma sul dispositivo
  *    mobile (RENTRI risponde sign.sadAutorizzazioneNonConfermata).
  *  - MAI riusare token, digest_to_sign o sad di una sessione precedente.
- *  - Ogni step salva request/response raw.
+ *  - Nessun polling automatico, retry o salvataggio dei segreti di firma.
  */
 import { supabase } from "@/lib/supabaseClient";
 import {
@@ -93,9 +92,9 @@ function logStep(
   const entry: XfirStepLog = {
     step,
     method,
-    path,
-    request,
-    response: res.data ?? res.error ?? null,
+    path: path.replace(/(authorize-check\/)[^/?]+/i, "$1[redacted]"),
+    request: request == null ? null : "[redacted]",
+    response: { success: res.success, status: res.status, sent_to_bridge: res.sent_to_bridge, origine_blocco: res.origine_blocco },
     status: res.status,
     at: new Date().toISOString(),
   };
@@ -105,6 +104,13 @@ function logStep(
 
 function asRecord(value: unknown): Record<string, any> {
   return (value && typeof value === "object" ? value : {}) as Record<string, any>;
+}
+
+/** Cached, duplicated and gate-stopped results are never evidence of a signature. */
+export function ricevutaFresca(res: RentriVpsResponse): boolean {
+  return res.success && res.status >= 200 && res.status < 300 &&
+    res.sent_to_bridge === true && !res.da_cache && !res.duplicato &&
+    !res.origine_blocco && !res.esito_incerto && !res.gate_esito_non_registrato;
 }
 
 export class XfirError extends Error {
@@ -124,7 +130,7 @@ export async function getDettaglioFir(
 ) {
   const s = soggetto(cliente, cf, ul);
   const path = `/formulari/v1.0/${firId(numeroFir)}?identificativo_soggetto=${s.cf}&num_iscr_sito=${s.ul}`;
-  return { path, res: await inviaOperazioneRentriCustom(cliente, "GET", path, null) };
+  return { path, res: await inviaOperazioneRentriCustom(cliente, "GET", path, null, { fresco: true }) };
 }
 
 export function statoDalDettaglio(data: unknown): string {
@@ -156,7 +162,7 @@ export async function listActiveCredentials(
   const path =
     `/ca-rentri/v1.0/credentials/list?identificativo_soggetto=${s.cf}` +
     `&num_iscr_sito=${s.ul}&only_valid=true&cert_info=true`;
-  const res = await inviaOperazioneRentriCustom(cliente, "GET", path, null);
+  const res = await inviaOperazioneRentriCustom(cliente, "GET", path, null, { fresco: true });
   const d = asRecord(res.data);
   const lista: unknown[] = Array.isArray(d.credentials)
     ? d.credentials
@@ -188,7 +194,7 @@ export async function getCredentialInfo(
   const path =
     `/ca-rentri/v1.0/credentials/info?credentials_id=${encodeURIComponent(credentialsId)}` +
     `&auth_info=true&cert_info=true&certificates=single`;
-  const res = await inviaOperazioneRentriCustom(cliente, "GET", path, null);
+  const res = await inviaOperazioneRentriCustom(cliente, "GET", path, null, { fresco: true });
   const d = asRecord(res.data);
   const certificati: unknown[] = Array.isArray(d.cert?.certificates) ? d.cert.certificates : [];
   const certificato = certificati.length > 0 ? String(certificati[0]) : "";
@@ -265,14 +271,16 @@ export async function authorizeRemoteSignature(
 
 export async function pollAuthorizeCheck(cliente: RentriCliente, handle: string) {
   const path = `/ca-rentri/v1.0/credentials/authorize-check/${encodeURIComponent(handle)}`;
-  const res = await inviaOperazioneRentriCustom(cliente, "GET", path, null);
+  const res = await inviaOperazioneRentriCustom(cliente, "GET", path, null, { fresco: true });
   const d = asRecord(res.data);
   const stato = String(d.status ?? d.stato ?? d.state ?? "").toLowerCase();
-  const confermato =
-    d.confirmed === true ||
-    d.authorized === true ||
-    /confirm|authorized|autorizz|complete|signed/.test(stato);
-  const rifiutato = /denied|refus|rifiut|reject|expired|scadut/.test(stato);
+  // Denial, pending and unknown states must not match substrings such as
+  // "not_authorized" or "unconfirmed". Only an affirmative fresh response counts.
+  const positivi = new Set(["confirmed", "authorized", "confermato", "autorizzato"]);
+  const rifiutato = /denied|refus|rifiut|reject|expired|scadut|cancel|annull|not.authoriz|unconfirm/.test(stato);
+  const confermato = ricevutaFresca(res) && !rifiutato &&
+    d.confirmed !== false && d.authorized !== false &&
+    (stato ? positivi.has(stato) : d.confirmed === true || d.authorized === true);
   return { path, res, confermato, rifiutato, stato, sad: d.sad ? String(d.sad) : "" };
 }
 
@@ -336,13 +344,13 @@ export async function acquisizioneFirma(
 
 export async function pollTransazioneFormulario(cliente: RentriCliente, transazioneId: string) {
   const path = `/formulari/v1.0/transazioni/${encodeURIComponent(transazioneId)}/result`;
-  const res = await inviaOperazioneRentriCustom(cliente, "GET", path, null);
+  const res = await inviaOperazioneRentriCustom(cliente, "GET", path, null, { fresco: true });
   const d = asRecord(res.data);
   return {
     path,
     res,
     errore: d.errore === true,
-    completato: res.success && d.errore !== true,
+    completato: ricevutaFresca(res) && res.status === 200 && d.errore !== true,
     messaggio: String(d.messaggio ?? d.message ?? d.descrizione ?? ""),
   };
 }
@@ -357,9 +365,10 @@ export async function salvaSessioneFirma(cliente: RentriCliente, sessione: XfirS
         numero_fir: sessione.numero_fir,
         credentials_id: sessione.credentials_id ?? null,
         device_description: sessione.device_description ?? null,
-        digest_to_sign: sessione.digest_to_sign ?? null,
-        token: sessione.token ?? null,
-        handle: sessione.handle ?? null,
+        // Digest, token, handle and SAD are ephemeral and never persisted.
+        digest_to_sign: null,
+        token: null,
+        handle: null,
         authorize_at: sessione.authorize_at ?? null,
         conferma_mobile_at: sessione.conferma_mobile_at ?? null,
         esito_sign_hash: sessione.esito_sign_hash ?? null,
@@ -371,7 +380,7 @@ export async function salvaSessioneFirma(cliente: RentriCliente, sessione: XfirS
   } catch {
     /* la persistenza non deve mai bloccare il flusso di firma */
   }
-  // Il `sad` non viene MAI persistito: vive solo nella finestra operativa.
+  // SAD, digest, token e handle vivono solo in memoria.
 }
 
 /* ────────────── Orchestratore ────────────── */
@@ -384,6 +393,7 @@ export type XfirFase =
   | "credenziale-info"
   | "hash"
   | "authorize"
+  | "scelta-credenziale"
   | "attesa-conferma"
   | "sign-hash"
   | "acquisizione-firma"
@@ -412,6 +422,10 @@ export interface StartDepartureOptions {
   /** timeout della conferma mobile (default 180s) */
   timeoutConfermaMs?: number;
   onProgress?: (p: XfirProgress) => void;
+  /** Richiede all'operatore una sola verifica esplicita, dopo la conferma sul cellulare. */
+  attendiConfermaMobile?: (scadenza: number) => Promise<boolean>;
+  /** Non scegliere automaticamente un altro dispositivo se ci sono più credenziali. */
+  scegliCredenziale?: (credenziali: XfirCredential[]) => Promise<string | null>;
   /** interrompe l'attesa della conferma mobile */
   isAborted?: () => boolean;
 }
@@ -428,9 +442,26 @@ export interface XfirResult {
  * Flusso completo di partenza xFIR, senza scorciatoie:
  * dettaglio → (trasporto) → stato firmabile → credentials/list → credentials/info
  * → /hash → authorize → conferma mobile → sign-hash → acquisizione-firma
- * → polling result → rilettura stato = InserimentoAccettazione.
+ * → una verifica esito → rilettura fresca stato = InserimentoAccettazione.
+ * Nessun polling automatico: l'operatore conferma sul cellulare e richiede un controllo.
  */
+const firmeInCorso = new Set<string>();
+
 export async function startDepartureXfirFlow(opts: StartDepartureOptions): Promise<XfirResult> {
+  const chiave = [rentriConfigKey(opts.cliente), firId(opts.numeroFir)].join(":");
+  if (firmeInCorso.has(chiave)) {
+    return { ok: false, statoFinale: "IN_VERIFICA", sessione: { numero_fir: opts.numeroFir, log: [] },
+      errore: "Una sessione di firma per questo FIR è già in corso. Non avviarne un'altra." };
+  }
+  firmeInCorso.add(chiave);
+  try {
+    return await eseguiPartenza(opts);
+  } finally {
+    firmeInCorso.delete(chiave);
+  }
+}
+
+async function eseguiPartenza(opts: StartDepartureOptions): Promise<XfirResult> {
   const {
     cliente,
     numeroFir,
@@ -440,6 +471,8 @@ export async function startDepartureXfirFlow(opts: StartDepartureOptions): Promi
     numIscrSito,
     timeoutConfermaMs = 180_000,
     onProgress,
+    attendiConfermaMobile,
+    scegliCredenziale,
     isAborted,
   } = opts;
 
@@ -454,159 +487,190 @@ export async function startDepartureXfirFlow(opts: StartDepartureOptions): Promi
     return { ok: false, statoFinale: sessione.stato_finale, sessione, errore: messaggio, codiceErrore: codice };
   };
 
-  // 1. Dettaglio FIR
-  emit("dettaglio", "Lettura stato FIR dal RENTRI…");
-  let det = await getDettaglioFir(cliente, numeroFir, codiceFiscale, numIscrSito);
-  logStep(sessione, "dettaglio", "GET", det.path, null, det.res);
-  if (!det.res.success) return fallisci(det.res.userMessage || det.res.error || "FIR non leggibile dal RENTRI");
-  let stato = statoDalDettaglio(det.res.data);
-
-  // 2. Dati di trasporto (solo se richiesto e se lo stato lo consente)
-  if (stato === STATO_TRASPORTO_INIZIALE && datiTrasporto) {
-    emit("trasporto", "Invio dati di trasporto…");
-    const tr = await startTrasportoFir(cliente, numeroFir, datiTrasporto, codiceFiscale, numIscrSito);
-    logStep(sessione, "trasporto", "POST", tr.path, datiTrasporto, tr.res);
-    if (!tr.res.success) return fallisci(tr.res.userMessage || tr.res.error || "Invio dati di trasporto fallito");
-
-    emit("verifica-stato", "Rilettura stato FIR…");
-    det = await getDettaglioFir(cliente, numeroFir, codiceFiscale, numIscrSito);
-    logStep(sessione, "dettaglio-post-trasporto", "GET", det.path, null, det.res);
-    stato = statoDalDettaglio(det.res.data);
+  const verifica = (res: RentriVpsResponse, messaggio: string) => {
+    if (!ricevutaFresca(res)) {
+      throw new XfirError(`${messaggio} (HTTP ${res.status}) — nessun reinvio automatico; verificare lo stato ufficiale.`);
+    }
+    if (isAborted?.()) throw new XfirError("Sessione interrotta. Verificare lo stato ufficiale prima di qualsiasi nuovo invio.");
+  };
+  if (!numeroFir.trim() || !attendiConfermaMobile || isAborted?.()) {
+    return fallisci("Serve una conferma mobile esplicita. Nessuna richiesta inviata.");
   }
 
-  // 3. Stato firmabile obbligatorio
-  if (stato !== STATO_FIRMABILE) {
-    return fallisci(
-      `Il FIR è in stato "${stato || "sconosciuto"}": la firma non è possibile finché non risulta ${STATO_FIRMABILE}.`,
-      "fir.statoFormularioNonCompatibile",
-    );
-  }
+  try {
+    // 1. Dettaglio FIR
+    emit("dettaglio", "Lettura stato FIR dal RENTRI…");
+    let det = await getDettaglioFir(cliente, numeroFir, codiceFiscale, numIscrSito);
+    logStep(sessione, "dettaglio", "GET", det.path, null, det.res);
+    verifica(det.res, "FIR non leggibile dal RENTRI");
+    let stato = statoDalDettaglio(det.res.data);
+    if (stato === STATO_PARTITO) {
+      sessione.stato_finale = stato;
+      emit("completato", "FIR già partito sul RENTRI: nessun nuovo invio.");
+      await salvaSessioneFirma(cliente, sessione);
+      return { ok: true, statoFinale: stato, sessione };
+    }
 
-  // 4. Credenziali remote attive
-  emit("credenziali", "Ricerca credenziali di firma remota…");
-  const lista = await listActiveCredentials(cliente, codiceFiscale, numIscrSito);
-  logStep(sessione, "credentials-list", "GET", lista.path, null, lista.res);
-  if (lista.credenziali.length === 0) {
-    return fallisci(
-      "Nessuna credenziale di firma remota attiva per questa unità locale: serve l'onboarding del dispositivo sul portale RENTRI.",
-      "credentials.nessunaAttiva",
-    );
-  }
-  const scelta =
-    lista.credenziali.find((c) => c.credentials_id === credentialsId) ?? lista.credenziali[0];
-  sessione.credentials_id = scelta.credentials_id;
+    // 2. Dati di trasporto (solo se richiesto e se lo stato lo consente)
+    if (stato === STATO_TRASPORTO_INIZIALE && datiTrasporto) {
+      emit("trasporto", "Invio dati di trasporto…");
+      const tr = await startTrasportoFir(cliente, numeroFir, datiTrasporto, codiceFiscale, numIscrSito);
+      logStep(sessione, "trasporto", "POST", tr.path, datiTrasporto, tr.res);
+      verifica(tr.res, "Invio dati di trasporto non confermato");
 
-  // 5. Info credenziale (certificato remoto + algoritmo)
-  emit("credenziale-info", "Lettura certificato remoto…");
-  const info = await getCredentialInfo(cliente, scelta.credentials_id);
-  logStep(sessione, "credentials-info", "GET", info.path, null, info.res);
-  if (!info.info) {
-    return fallisci("La credenziale remota non espone alcun certificato: flusso bloccato.", "credentials.certificatoMancante");
-  }
-  sessione.device_description = info.info.description;
+      emit("verifica-stato", "Rilettura stato FIR…");
+      det = await getDettaglioFir(cliente, numeroFir, codiceFiscale, numIscrSito);
+      logStep(sessione, "dettaglio-post-trasporto", "GET", det.path, null, det.res);
+      verifica(det.res, "Stato post-trasporto non verificato");
+      stato = statoDalDettaglio(det.res.data);
+    }
 
-  // 6. Hash da firmare
-  emit("hash", "Richiesta hash del formulario…");
-  const hash = await getHashToSign(cliente, numeroFir, info.info.certificato, codiceFiscale, numIscrSito);
-  logStep(sessione, "hash", "POST", hash.path, hash.body, hash.res);
-  if (!hash.res.success || !hash.digest_to_sign || !hash.token) {
-    return fallisci(hash.res.userMessage || hash.res.error || "Il RENTRI non ha restituito digest e token");
-  }
-  sessione.digest_to_sign = hash.digest_to_sign;
-  sessione.token = hash.token;
+    // 3. Stato firmabile obbligatorio
+    if (stato !== STATO_FIRMABILE) {
+      return fallisci(
+        `Il FIR è in stato "${stato || "sconosciuto"}": la firma non è possibile finché non risulta ${STATO_FIRMABILE}.`,
+        "fir.statoFormularioNonCompatibile",
+      );
+    }
 
-  // 7. Autorizzazione con conferma mobile
-  emit("authorize", "Invio notifica al dispositivo…");
-  const auth = await authorizeRemoteSignature(cliente, scelta.credentials_id, hash.digest_to_sign, numeroFir);
-  logStep(sessione, "authorize", "POST", auth.path, auth.body, auth.res);
-  if (!auth.res.success || !auth.handle) {
-    return fallisci(auth.res.userMessage || auth.res.error || "Autorizzazione di firma non avviata");
-  }
-  sessione.handle = auth.handle;
-  sessione.authorize_at = new Date().toISOString();
+    // 4. Credenziali remote attive
+    emit("credenziali", "Ricerca credenziali di firma remota…");
+    const lista = await listActiveCredentials(cliente, codiceFiscale, numIscrSito);
+    logStep(sessione, "credentials-list", "GET", lista.path, null, lista.res);
+    verifica(lista.res, "Elenco credenziali non verificato");
+    if (lista.credenziali.length === 0) {
+      return fallisci(
+        "Nessuna credenziale di firma remota attiva per questa unità locale: serve l'onboarding del dispositivo sul portale RENTRI.",
+        "credentials.nessunaAttiva",
+      );
+    }
+    let idScelto = credentialsId;
+    if (!idScelto && lista.credenziali.length === 1) idScelto = lista.credenziali[0].credentials_id;
+    if (!idScelto && scegliCredenziale) {
+      emit("scelta-credenziale", "Seleziona il dispositivo autorizzato per questa firma.");
+      idScelto = (await scegliCredenziale(lista.credenziali)) ?? undefined;
+    }
+    const scelta = lista.credenziali.find((c) => c.credentials_id === idScelto);
+    if (!scelta || isAborted?.()) return fallisci("Credenziale non selezionata o non più valida; firma non avviata.");
+    sessione.credentials_id = scelta.credentials_id;
 
-  // 8. Attesa conferma mobile — nessun sign-hash prima della conferma
-  const scadenza = Date.now() + Math.min(timeoutConfermaMs, (auth.expires_in || 0) * 1000 || timeoutConfermaMs);
-  let sad = "";
-  while (Date.now() < scadenza) {
-    if (isAborted?.()) return fallisci("Attesa conferma mobile interrotta dall'operatore.");
-    emit("attesa-conferma", "Notifica inviata al dispositivo: conferma la firma sul cellulare.", {
-      scadenzaSecondi: Math.max(0, Math.round((scadenza - Date.now()) / 1000)),
+    // 5. Info credenziale (certificato remoto + algoritmo)
+    emit("credenziale-info", "Lettura certificato remoto…");
+    const info = await getCredentialInfo(cliente, scelta.credentials_id);
+    logStep(sessione, "credentials-info", "GET", info.path, null, info.res);
+    verifica(info.res, "Informazioni credenziale non verificate");
+    if (!info.info?.sign_algo) {
+      return fallisci("La credenziale remota non espone alcun certificato: flusso bloccato.", "credentials.certificatoMancante");
+    }
+    sessione.device_description = info.info.description;
+
+    // 6. Hash da firmare
+    emit("hash", "Richiesta hash del formulario…");
+    const hash = await getHashToSign(cliente, numeroFir, info.info.certificato, codiceFiscale, numIscrSito);
+    logStep(sessione, "hash", "POST", hash.path, hash.body, hash.res);
+    verifica(hash.res, "Richiesta hash non confermata");
+    if (!hash.digest_to_sign || !hash.token || hash.hash_algorithm !== HASH_ALGO_SHA256) {
+      return fallisci("Il RENTRI non ha restituito digest e token validi");
+    }
+
+
+    // 7. Autorizzazione con conferma mobile
+    emit("authorize", "Invio notifica al dispositivo…");
+    const auth = await authorizeRemoteSignature(cliente, scelta.credentials_id, hash.digest_to_sign, numeroFir);
+    logStep(sessione, "authorize", "POST", auth.path, auth.body, auth.res);
+    verifica(auth.res, "Autorizzazione non confermata");
+    if (!auth.handle) {
+      return fallisci("Autorizzazione di firma non avviata");
+    }
+    sessione.authorize_at = new Date().toISOString();
+
+    // 8. Attendi l'operatore e verifica UNA volta, mai in un timer di rete.
+    const ttl = Number.isFinite(auth.expires_in) && auth.expires_in > 0
+      ? auth.expires_in * 1000 : 180_000;
+    const scadenza = Date.now() + Math.min(timeoutConfermaMs, ttl);
+    emit("attesa-conferma", "Conferma sul dispositivo e poi premi Verifica conferma.", {
+      scadenzaSecondi: Math.max(0, Math.floor((scadenza - Date.now()) / 1000)),
       device: info.info.description,
     });
-    await new Promise((r) => setTimeout(r, 3000));
+    const pronto = await attendiConfermaMobile(scadenza);
+    if (!pronto || isAborted?.() || Date.now() >= scadenza) {
+      return fallisci("Conferma annullata o scaduta. Nessun tentativo di firma.");
+    }
     const check = await pollAuthorizeCheck(cliente, auth.handle);
     logStep(sessione, "authorize-check", "GET", check.path, null, check.res);
-    if (check.rifiutato) return fallisci("Autorizzazione rifiutata o scaduta sul dispositivo.", "sign.sadAutorizzazioneNonConfermata");
-    if (check.confermato) {
-      sad = check.sad || auth.sad;
-      sessione.conferma_mobile_at = new Date().toISOString();
-      break;
+    verifica(check.res, "Conferma mobile non verificata");
+    const sad = check.confermato && !check.rifiutato ? (check.sad || auth.sad) : "";
+    if (!sad || Date.now() >= scadenza) {
+      return fallisci("Conferma mobile non verificata o scaduta. Nessuna firma eseguita; controllare sul RENTRI.",
+        "sign.sadAutorizzazioneNonConfermata");
     }
-  }
-  if (!sad) {
-    return fallisci(
-      "Conferma sul dispositivo non ricevuta: la firma non è stata tentata.",
-      "sign.sadAutorizzazioneNonConfermata",
+    sessione.conferma_mobile_at = new Date().toISOString();
+
+    // 9. Firma remota dell'hash
+    emit("sign-hash", "Firma remota in corso…");
+    const sign = await signHashRemote(cliente, scelta.credentials_id, sad, hash.digest_to_sign, info.info.sign_algo);
+    logStep(sessione, "sign-hash", "POST", sign.path, sign.body, sign.res);
+    sessione.esito_sign_hash = sign.res.success ? "OK" : `KO ${sign.res.status}`;
+    verifica(sign.res, "Firma remota non confermata");
+    if (!sign.firma) {
+      return fallisci("Firma remota non restituita");
+    }
+
+    // 10. Acquisizione firma sul FIR
+    emit("acquisizione-firma", "Invio firma al formulario…");
+    const acq = await acquisizioneFirma(
+      cliente,
+      numeroFir,
+      info.info.certificato,
+      hash.token,
+      sign.firma,
+      scelta.credentials_id,
+      codiceFiscale,
+      numIscrSito,
     );
-  }
+    logStep(sessione, "acquisizione-firma", "POST", acq.path, acq.body, acq.res);
+    sessione.esito_acquisizione_firma = acq.res.success ? "ACCETTATA" : `KO ${acq.res.status}`;
+    if (!ricevutaFresca(acq.res)) {
+      return fallisci("Acquisizione firma non verificata: controllare lo stato ufficiale, non reinviare.");
+    }
 
-  // 9. Firma remota dell'hash
-  emit("sign-hash", "Firma remota in corso…");
-  const sign = await signHashRemote(cliente, scelta.credentials_id, sad, hash.digest_to_sign, info.info.sign_algo);
-  logStep(sessione, "sign-hash", "POST", sign.path, sign.body, sign.res);
-  sessione.esito_sign_hash = sign.res.success ? "OK" : `KO ${sign.res.status}`;
-  if (!sign.res.success || !sign.firma) {
-    return fallisci(sign.res.userMessage || sign.res.error || "Firma remota non restituita");
-  }
-
-  // 10. Acquisizione firma sul FIR
-  emit("acquisizione-firma", "Invio firma al formulario…");
-  const acq = await acquisizioneFirma(
-    cliente,
-    numeroFir,
-    info.info.certificato,
-    hash.token,
-    sign.firma,
-    scelta.credentials_id,
-    codiceFiscale,
-    numIscrSito,
-  );
-  logStep(sessione, "acquisizione-firma", "POST", acq.path, acq.body, acq.res);
-  sessione.esito_acquisizione_firma = acq.res.success ? "ACCETTATA" : `KO ${acq.res.status}`;
-  if (!acq.res.success) {
-    return fallisci(acq.res.userMessage || acq.res.error || "Acquisizione firma rifiutata dal RENTRI");
-  }
-
-  // 11. Polling esito transazione
-  if (acq.transazione_id) {
-    emit("transazione", "Verifica esito transazione…");
-    for (let i = 0; i < 10; i++) {
-      await new Promise((r) => setTimeout(r, 2000));
+    // 11. Solo una lettura dell'esito. In caso di 202/pending/errore, stop.
+    if (acq.transazione_id) {
+      if (isAborted?.()) return fallisci("Firma inviata, esito ancora da verificare. Non reinviare.");
+      emit("transazione", "Verifica esito transazione…");
       const t = await pollTransazioneFormulario(cliente, acq.transazione_id);
       logStep(sessione, "transazione-result", "GET", t.path, null, t.res);
-      if (t.errore) return fallisci(t.messaggio || "Transazione di firma in errore");
-      if (t.completato) break;
+      verifica(t.res, "Esito transazione non verificato");
+      if (t.errore || !t.completato) {
+        return fallisci("Firma trasmessa, esito ancora da verificare sul RENTRI. Non reinviare.");
+      }
+    } else if (acq.res.status === 202) {
+      return fallisci("Firma accettata, ma esito ancora da verificare. Non reinviare.");
     }
+
+    // 12. Rilettura stato finale — unica prova di partenza
+    if (isAborted?.()) return fallisci("Firma inviata, esito ancora da verificare. Non reinviare.");
+    emit("verifica-finale", "Rilettura FIR dal RENTRI…");
+    const finale = await getDettaglioFir(cliente, numeroFir, codiceFiscale, numIscrSito);
+    logStep(sessione, "dettaglio-finale", "GET", finale.path, null, finale.res);
+    verifica(finale.res, "Stato finale non verificato");
+    const statoFinale = statoDalDettaglio(finale.res.data);
+    sessione.stato_finale = statoFinale;
+    await salvaSessioneFirma(cliente, sessione);
+
+    if (statoFinale !== STATO_PARTITO) {
+      return {
+        ok: false,
+        statoFinale,
+        sessione,
+        errore: `Firma inviata ma il RENTRI riporta ancora lo stato "${statoFinale || "sconosciuto"}": il FIR non risulta partito.`,
+      };
+    }
+
+    emit("completato", "FIR firmato e partito (InserimentoAccettazione).");
+    return { ok: true, statoFinale, sessione };
+  } catch (err) {
+    return fallisci(err instanceof XfirError ? err.message : "Sessione interrotta: verificare lo stato ufficiale prima di un nuovo invio.");
   }
-
-  // 12. Rilettura stato finale — unica prova di partenza
-  emit("verifica-finale", "Rilettura FIR dal RENTRI…");
-  const finale = await getDettaglioFir(cliente, numeroFir, codiceFiscale, numIscrSito);
-  logStep(sessione, "dettaglio-finale", "GET", finale.path, null, finale.res);
-  const statoFinale = statoDalDettaglio(finale.res.data);
-  sessione.stato_finale = statoFinale;
-  await salvaSessioneFirma(cliente, sessione);
-
-  if (statoFinale !== STATO_PARTITO) {
-    return {
-      ok: false,
-      statoFinale,
-      sessione,
-      errore: `Firma inviata ma il RENTRI riporta ancora lo stato "${statoFinale || "sconosciuto"}": il FIR non risulta partito.`,
-    };
-  }
-
-  emit("completato", "FIR firmato e partito (InserimentoAccettazione).");
-  return { ok: true, statoFinale, sessione };
 }
+
