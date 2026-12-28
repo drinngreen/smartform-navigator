@@ -11,6 +11,7 @@ import { GLOBAL_RECO, MULTYPROGET, NIYOL, type Soggetto } from "@/data/anagrafic
 import { FIRRentriActions } from "./FIRRentriActions";
 import { resolveFirQrDataUrl, buildPageDecorationsHtml } from "@/lib/firPrintDecorations";
 import { officialPrintFieldGeometry, formatPrintValue } from "@/lib/firPrintLayout";
+import { apriFinestraStampa } from "@/lib/finestraStampa";
 import { STATI_FISICI_OPTIONS, statoFisicoCode as statoFisicoCodeFromList, statoFisicoDbValue } from "@/data/statiFisici";
 import { FIR_PUNTO_6_PRESET } from "@/lib/firPunto6Preset";
 
@@ -1671,9 +1672,10 @@ export function FIRAlternativeForm({ presetNumeroFir, firFormId, assignedUserId,
             const container = containerRef.current;
             if (!container) return;
             const numeroToPrint = canonicalNumeroFir || presetNumeroFir || "";
+            // Aperta subito al clic, prima del tentativo del QR: dopo, il browser la blocca.
+            const finestra = apriFinestraStampa();
+            try {
             const qrDataUrl = numeroToPrint ? await resolveFirQrDataUrl(numeroToPrint, rentriCliente) : null;
-            const printWindow = window.open("", "_blank");
-            if (!printWindow) return;
             const producedAt = new Date();
             // Build all 3 pages for print
             const allPagesHtml = [1, 2, 3].map(pageNum => {
@@ -1730,13 +1732,12 @@ export function FIRAlternativeForm({ presetNumeroFir, firFormId, assignedUserId,
                     `).join("")}
                   </div>
                 </div>`;
-            printWindow.document.write(`<html><head><title>FIR ${numeroToPrint}</title><style>@media print{@page{margin:5mm;size:A4;}body{margin:0;}}body{margin:0;padding:0;}</style></head><body>${allPagesHtml}${signatureBlock}</body></html>`);
-            printWindow.document.close();
-
-            setTimeout(() => {
-              printWindow.print();
-              onPrinted?.();
-            }, 800);
+            await finestra.stampa(`${allPagesHtml}${signatureBlock}`, `FIR ${numeroToPrint}`);
+            onPrinted?.();
+            } catch (errore: any) {
+              finestra.chiudi();
+              toast.error("Stampa non riuscita: " + String(errore?.message ?? "errore sconosciuto"), { duration: 12000 });
+            }
           }}
           className="px-6 py-3 rounded-xl bg-primary/20 border border-primary/30 text-primary font-display text-sm tracking-wider hover:bg-primary/30 transition-colors flex items-center gap-2"
         >

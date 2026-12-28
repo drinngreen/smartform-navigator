@@ -8,6 +8,7 @@ import { supabase } from "@/lib/supabaseClient";
 import { caricaBozzeUsabiliCartaceo, type BozzaUsabile } from "@/lib/bozzeUsabiliCartaceo";
 import { hasRentriEmission } from "@/lib/firWorkflowStatus";
 import { printOfficialFir } from "@/lib/firOfficialPrint";
+import { apriFinestraStampa } from "@/lib/finestraStampa";
 import { useFormulariInTempoReale } from "@/hooks/useFormulariInTempoReale";
 
 const dataIt = (v: string) => {
@@ -44,6 +45,8 @@ export function NuovoFirCartaceoBox({ tenantId, mnContext }: { tenantId: string;
 
   const stampa = async () => {
     if (!selezionata) return;
+    // Aperta subito al clic, prima delle letture: dopo un'attesa il browser la bloccherebbe.
+    const finestra = apriFinestraStampa();
     setStampando(true);
     try {
       const { data: riga, error } = await supabase.from("fir_forms").select("*").eq("id", selezionata.id).maybeSingle();
@@ -52,14 +55,14 @@ export function NuovoFirCartaceoBox({ tenantId, mnContext }: { tenantId: string;
       if (String((riga as any).status) !== "bozza" || hasRentriEmission((riga as any).form_data)) {
         throw new Error("Questa bozza nel frattempo è stata inviata al RENTRI: scegline un'altra");
       }
-      const ok = await printOfficialFir({
+      await printOfficialFir({
+        finestra,
         draft: riga as any,
         numeroFir: (riga as any).numero_fir,
         cliente: mnContext === "niyol" ? "niyol" : "multy",
         allowWithoutQr: true,
         onMissingQr: () => toast.warning("Stampa senza QR RENTRI: vidimazione non verificata. Questa stampa non certifica la validità del documento di viaggio.", { duration: 12000 }),
       });
-      if (!ok) { toast.error("Consenti i popup per stampare il formulario"); return; }
       // Solo dopo la stampa il numero diventa cartaceo e non viene più proposto.
       const { error: errSalva } = await supabase
         .from("fir_forms")
@@ -70,6 +73,7 @@ export function NuovoFirCartaceoBox({ tenantId, mnContext }: { tenantId: string;
       setScelta("");
       await qc.invalidateQueries({ queryKey: chiave });
     } catch (e: any) {
+      finestra.chiudi();
       const msg = String(e?.message ?? "errore sconosciuto");
       toast.error(
         /QR ufficiale/i.test(msg)

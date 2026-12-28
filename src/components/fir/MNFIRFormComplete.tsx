@@ -9,6 +9,7 @@ import { Save, Send, Plus, ChevronDown, ChevronRight, FileText, Shield, MapPin, 
 import { resolveFirQrDataUrl } from "@/lib/firPrintDecorations";
 import { TIPI_AUTORIZZAZIONE_UFFICIALI } from "@/data/tipiAutorizzazione";
 import { printOfficialFir } from "@/lib/firOfficialPrint";
+import { apriFinestraStampa, type FinestraStampa } from "@/lib/finestraStampa";
 
 import { useMNFIRForms } from "@/hooks/useMNFIRForms";
 import { mapStoreToDatabaseFields } from "@/hooks/useFIRForms";
@@ -1163,9 +1164,12 @@ export function MNFIRFormComplete({ tenantId, mnContext, firFormId, draftData, i
 
   const [operazioniAperte, setOperazioniAperte] = useState(false);
   const handleSaveAndPrintCartaceo = async () => {
-    const saved = await handleSaveDraft();
-    if (!saved) return;
-    await handlePrintFormulario(false);
+    // La finestra si apre prima del salvataggio, altrimenti il browser la blocca.
+    const finestra = apriFinestraStampa();
+    let saved = false;
+    try { saved = await handleSaveDraft(); } catch { saved = false; }
+    if (!saved) { finestra.chiudi(); return; }
+    await handlePrintFormulario(false, finestra);
   };
 
   // Rimosso il caricamento manuale nel sistema: una bozza non deve mai creare
@@ -1478,11 +1482,14 @@ export function MNFIRFormComplete({ tenantId, mnContext, firFormId, draftData, i
    * questo momento, numero FIR in alto/basso a destra, dicitura di vidimazione virtuale
    * e QR Code RENTRI.
    */
-  const handlePrintFormulario = async (blank = false) => {
+  const handlePrintFormulario = async (blank = false, finestraAperta?: FinestraStampa) => {
+    // Aperta subito al clic: dopo le letture il browser la tratterebbe come popup.
+    const finestra = finestraAperta ?? apriFinestraStampa();
     try {
       const numero = d.selectedFirNumber || "";
       const dbFields = mapStoreToDatabaseFields(store.data) as any;
-      const ok = await printOfficialFir({
+      await printOfficialFir({
+        finestra,
         draft: { ...dbFields, id: store.editingFirId || undefined, numero_fir: numero },
         numeroFir: numero,
         cliente: printCliente(),
@@ -1491,9 +1498,9 @@ export function MNFIRFormComplete({ tenantId, mnContext, firFormId, draftData, i
         allowWithoutQr: d.formatoFir === "cartaceo",
         onMissingQr: () => toast.warning("Stampa senza QR RENTRI: vidimazione non verificata. Questa stampa non certifica la validità del documento di viaggio.", { duration: 12000 }),
       });
-      if (!ok) { toast.error("Consenti i popup per stampare il formulario"); return; }
       toast.success(blank ? "Modulo vuoto pronto per la stampa" : "Modulo ufficiale pronto per la stampa");
     } catch (error: any) {
+      finestra.chiudi();
       toast.error("Errore stampa: " + error.message);
     }
   };

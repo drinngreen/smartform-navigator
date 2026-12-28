@@ -23,6 +23,7 @@ import {
   type PrintCliente,
 } from "@/lib/firPrintDecorations";
 import { officialPrintFieldGeometry, formatPrintValue } from "@/lib/firPrintLayout";
+import { apriFinestraStampa, type FinestraStampa } from "@/lib/finestraStampa";
 
 const PAGE_IMAGES = [pag1, pag2, pag3];
 
@@ -80,13 +81,31 @@ export interface OfficialPrintOptions {
   /** Solo cartacei: consente la stampa anche se RENTRI non restituisce il QR. */
   allowWithoutQr?: boolean;
   onMissingQr?: () => void;
+  /**
+   * Finestra già aperta dal chiamante al momento del clic. Serve quando prima della
+   * stampa c'è un salvataggio o una lettura: aperta dopo, il browser la blocca.
+   */
+  finestra?: FinestraStampa;
 }
 
 /**
- * Apre la finestra di stampa con il modulo ufficiale compilato.
- * Ritorna false se il popup è stato bloccato.
+ * Apre la finestra di stampa con il modulo ufficiale compilato e avvia la stampa
+ * quando le pagine del modulo sono caricate. Se il browser blocca i popup stampa
+ * dalla pagina corrente. In caso di errore la finestra viene chiusa.
  */
 export async function printOfficialFir(options: OfficialPrintOptions): Promise<boolean> {
+  // Prima di ogni attesa: così il browser collega la finestra al clic.
+  const finestra = options.finestra ?? apriFinestraStampa();
+  try {
+    await componiEStampa(options, finestra);
+    return true;
+  } catch (errore) {
+    finestra.chiudi();
+    throw errore;
+  }
+}
+
+async function componiEStampa(options: OfficialPrintOptions, finestra: FinestraStampa): Promise<void> {
   const { draft, blank } = options;
   const numeroFir = String(options.numeroFir || draft.numero_fir || "").trim();
 
@@ -115,15 +134,5 @@ export async function printOfficialFir(options: OfficialPrintOptions): Promise<b
     });
 
   const pagesHtml = buildPagesHtml(fields, values as Record<string, string | boolean>, numeroFir, decorationsFor);
-
-
-  const printWindow = window.open("", "_blank");
-  if (!printWindow) return false;
-
-  printWindow.document.write(
-    `<html><head><title>FIR ${escapeHtml(numeroFir)}</title><style>@media print{@page{margin:5mm;size:A4;}body{margin:0;}}body{margin:0;padding:0;}</style></head><body>${pagesHtml}</body></html>`,
-  );
-  printWindow.document.close();
-  setTimeout(() => printWindow.print(), 800);
-  return true;
+  await finestra.stampa(pagesHtml, `FIR ${numeroFir}`);
 }

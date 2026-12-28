@@ -130,3 +130,4 @@
 - [ ] Verificare con un utente che ha fatto l'accesso che la console non risponda «Accesso richiesto» (in questa sessione non c'era un accesso di prova)
 - [ ] Ripristino Multy: solo dopo la conferma dal RENTRI, con la procedura in docs/RENTRI_GATE.md
 - [ ] Pulsante «ho verificato sul RENTRI, sblocca» per gli invii dall'esito incerto (oggi solo procedura amministrativa)
+- [x] 28/12: stampa dei formulari cartacei: finestra aperta subito al clic, stampa solo a pagine caricate, stampa dalla pagina se i popup sono bloccati (tendina bozze e Gestione FIR provate; «Salva e stampa» non provato dal vivo; in attesa della risposta dell'utente su cosa vede)
