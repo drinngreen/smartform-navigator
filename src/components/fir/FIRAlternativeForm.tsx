@@ -237,6 +237,38 @@ function getFormDataValue(formData: Record<string, unknown> | null | undefined, 
   return null;
 }
 
+/**
+ * Ora di inizio trasporto così come è stata scritta nel formulario. La data di partenza
+ * salvata senza orario (solo giorno, o mezzanotte) non è un'ora: letta come istante
+ * diventava 01:00 o 02:00 a seconda del fuso.
+ */
+export function oraInizioTrasportoDaBozza(
+  draft: { data_partenza?: string | null },
+  formData: Record<string, unknown> | null,
+): string | null {
+  const scritta = getFormDataValue(formData, "ora_inizio_trasporto");
+  if (scritta) return String(scritta);
+  // Bozza del modulo standard: giorno e ora stanno in campi separati, l'ora non è stata indicata.
+  if (formData && "data_inizio_trasporto" in formData) return null;
+  const partenza = String(draft.data_partenza ?? "");
+  return /[T ]\d{2}:\d{2}/.test(partenza) ? partenza : null;
+}
+
+/**
+ * Luogo di produzione stampato al punto 1: il testo libero se c'è, altrimenti il
+ * cantiere compilato nei suoi campi (indirizzo, CAP, comune, provincia).
+ */
+export function luogoProduzioneDaBozza(formData: Record<string, unknown> | null): string | null {
+  const libero = getFormDataValue(formData, "produttore_luogo_produzione");
+  if (libero) return String(libero);
+  const t = (chiave: string) => String(getFormDataValue(formData, chiave) ?? "").trim();
+  const indirizzo = t("cantiere_indirizzo");
+  if (!indirizzo) return null;
+  const provincia = t("cantiere_provincia");
+  const localita = [t("cantiere_cap"), t("cantiere_comune"), provincia ? `(${provincia.toUpperCase()})` : ""].filter(Boolean).join(" ");
+  return [indirizzo, localita].filter(Boolean).join(" - ");
+}
+
 function toCheckboxValue(value: unknown): boolean {
   if (typeof value === "boolean") return value;
   if (typeof value === "number") return value !== 0;
@@ -342,7 +374,7 @@ function getDraftValueForField(
     if (normalized === "data_emissione" || normalized === "data_di_emissione_foglio_2") {
       return getFormDataValue(formData, "data_emissione", "dataEmissione") || draft.data_partenza || draft.data_arrivo;
     }
-    if (hasTokens(field.name, ["data", "inizio", "trasporto"])) return draft.data_partenza;
+    if (hasTokens(field.name, ["data", "inizio", "trasporto"])) return getFormDataValue(formData, "data_inizio_trasporto") || draft.data_partenza;
     if (hasTokens(field.name, ["data", "arrivo", "destinatario"]) && !isSecondDestField) return getFormDataValue(formData, "data_accettazione", "data_fine_trasporto", "data_ricezione") || draft.data_arrivo;
     if (normalized === "valida_al") return getFormDataValue(formData, "valida_al", "analisi_valida_al", "classificazione_valida_al");
     if (hasTokens(field.name, ["data", "arrivo", "secondo", "destinatario"])) return getFormDataValue(formData, "secondo_destinatario_data_arrivo", "dest2DataArrivo");
@@ -357,7 +389,7 @@ function getDraftValueForField(
   }
 
   if (field.type === "time") {
-    if (hasTokens(field.name, ["ora", "inizio", "trasporto"])) return draft.data_partenza;
+    if (hasTokens(field.name, ["ora", "inizio", "trasporto"])) return oraInizioTrasportoDaBozza(draft, formData);
     if (hasTokens(field.name, ["ora", "arrivo", "destinatario"]) && !isSecondDestField) return getFormDataValue(formData, "ora_accettazione", "ora_fine_trasporto", "ora_ricezione") || draft.data_arrivo;
     if (hasTokens(field.name, ["ora", "arrivo", "secondo", "destinatario"])) return getFormDataValue(formData, "secondo_destinatario_data_arrivo", "dest2DataArrivo");
     // Il template ministeriale usa etichette non uniformi ("ora sospensione primo
@@ -395,7 +427,7 @@ function getDraftValueForField(
   if (normalized === "percorso_se_diverso_dal_piu_breve") return getFormDataValue(formData, "percorso");
   if (normalized === "motivazioni_respinta") return getFormDataValue(formData, "motivazioni_respinta", "motivazione_respingimento");
   if (normalized === "nr_documento") return getFormDataValue(formData, "nr_documento", "analisi_numero", "classificazione_numero");
-  if (normalized === "luogo_di_produzione_se_diverso_produttore") return getFormDataValue(formData, "produttore_luogo_produzione");
+  if (normalized === "luogo_di_produzione_se_diverso_produttore") return luogoProduzioneDaBozza(formData);
   if (normalized === "denominazione_detentore") return getFormDataValue(formData, "detentore_denominazione");
   if (normalized === "unita_locale_indirizzo_detentore") return getFormDataValue(formData, "detentore_unita_locale", "detentore_indirizzo");
   if (normalized === "codice_fiscale_detentore") return getFormDataValue(formData, "detentore_codice_fiscale", "detentore_cf");

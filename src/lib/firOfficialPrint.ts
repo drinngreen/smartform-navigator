@@ -44,6 +44,18 @@ function escapeHtml(value: string): string {
     .replace(/>/g, "&gt;");
 }
 
+/**
+ * Carattere della casella: 3,2 mm, ridotto solo quanto serve perché un testo lungo
+ * (cantiere completo, tipo di autorizzazione) non venga tagliato; mai sotto 1,8 mm.
+ * Courier: ogni carattere è largo 0,6 volte il corpo; foglio stampabile prudente 200 mm.
+ */
+export function fontSizeMmPerCasella(testo: string, larghezzaPercento: number): number {
+  const larghezzaMm = (larghezzaPercento / 100) * 200 - 1.2;
+  const caratteri = Math.max(1, testo.length);
+  const cheEntra = larghezzaMm / (caratteri * 0.6);
+  return Math.round(Math.max(1.8, Math.min(3.2, cheEntra)) * 100) / 100;
+}
+
 function buildPagesHtml(
   fields: TemplateField[],
   values: Record<string, string | boolean>,
@@ -57,10 +69,10 @@ function buildPagesHtml(
         .map((field) => {
           if (isNumeroFirFieldName(field.name)) return ""; // stampato dalle decorazioni
           const raw = values[field.id];
-          const val = typeof raw === "boolean" ? (raw ? "X" : "") : formatPrintValue(String(raw ?? ""), field.type);
+          const val = typeof raw === "boolean" ? (raw ? "X" : "") : formatPrintValue(String(raw ?? ""), field.type).replace(/\s+/g, " ").trim();
           if (!val) return "";
           const geometry = officialPrintFieldGeometry(field);
-          return `<span style="position:absolute;left:${geometry.x}%;top:${geometry.y}%;width:${geometry.width}%;height:${geometry.height}%;display:flex;align-items:center;font-family:'Courier New',monospace;font-size:3.2mm;font-weight:700;line-height:1;color:#12275c;overflow:hidden;white-space:nowrap;padding:0 0.6mm;box-sizing:border-box;">${escapeHtml(val)}</span>`;
+          return `<span style="position:absolute;left:${geometry.x}%;top:${geometry.y}%;width:${geometry.width}%;height:${geometry.height}%;display:flex;align-items:center;font-family:'Courier New',monospace;font-size:${fontSizeMmPerCasella(val, geometry.width)}mm;font-weight:700;line-height:1;color:#12275c;overflow:hidden;white-space:nowrap;padding:0 0.6mm;box-sizing:border-box;">${escapeHtml(val)}</span>`;
         })
         .join("");
       return `<div style="position:relative;page-break-after:always;"><img src="${PAGE_IMAGES[pageNum - 1]}" style="width:100%;height:auto;display:block;" />${inner}${decorationsFor(pageNum)}</div>`;
