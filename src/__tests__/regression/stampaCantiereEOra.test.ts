@@ -5,6 +5,8 @@ import {
   type TemplateField,
 } from "../../components/fir/FIRAlternativeForm";
 import { fontSizeMmPerCasella } from "../../lib/firOfficialPrint";
+import { useFIRStore } from "../../stores/firStore";
+import { useMNFIRStore } from "../../stores/mnFirStore";
 
 const campo = (id: string, name: string, type: string): TemplateField =>
   ({ id, name, type, page: 1, x: 10, y: 10, width: 35, height: 1.5 }) as TemplateField;
@@ -61,5 +63,19 @@ describe("stampa: cantiere e ora di inizio trasporto", () => {
     expect(lungo).toBeLessThan(3.2);
     expect(lungo * 0.6 * 48).toBeLessThanOrEqual(58.8 + 0.5);
     expect(fontSizeMmPerCasella("x".repeat(400), 30)).toBe(1.8);
+  });
+
+  it("riaprendo la bozza restano il giorno, l'ora e il cantiere scritti (entrambe le app)", () => {
+    const riga = {
+      numero_fir: "BPJMG 000618 CK", status: "bozza", data_partenza: "2026-12-29T00:00:00+00:00",
+      form_data: { data_inizio_trasporto: "2026-12-29", ora_inizio_trasporto: "16:23", cantiere_indirizzo: "VIA SAN GIUSTO 5/A", cantiere_comune: "Settimo Torinese" },
+    } as any;
+    for (const store of [useFIRStore, useMNFIRStore]) {
+      store.getState().loadFromDatabase(riga);
+      const d = store.getState().data as any;
+      expect(d.oraDataInizioTrasporto).toBe("2026-12-29");
+      expect(d.oraInizioTrasporto).toBe("16:23");
+      expect(d.cantiereIndirizzo).toBe("VIA SAN GIUSTO 5/A");
+    }
   });
 });

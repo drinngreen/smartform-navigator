@@ -646,7 +646,9 @@ export const useFIRStore = create<FIRStore>()(
             quantitaLitri: String(formData.quantita_litri ?? ""),
             unitaMisura: (dbData.unita_misura as "kg" | "l") || "kg",
             caratteristicheHP: dbData.caratteristiche_hp || [],
-            oraDataInizioTrasporto: dbData.data_partenza || "",
+            // Giorno e ora come scritti nel formulario: la data salvata non porta l'ora.
+            oraDataInizioTrasporto: String(formData.data_inizio_trasporto || dbData.data_partenza || "").slice(0, 10),
+            oraInizioTrasporto: String(formData.ora_inizio_trasporto || "").slice(0, 5),
             dataFineTrasporto: destinationDate,
             oraFineTrasporto: destinationTime,
             dataOraArrivo: arrivalDateTime,

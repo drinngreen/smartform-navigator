@@ -2,6 +2,7 @@ import { Fragment, useEffect, useState } from "react";
 import { Loader2, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { dettaglioFormularioRentri, type RentriCliente } from "@/lib/rentriVpsApi";
+import { luogoProduzioneDaBozza } from "@/components/fir/FIRAlternativeForm";
 
 type Raw = Record<string, any>;
 const v = (x: unknown) => (x === null || x === undefined || x === "" ? "—" : String(x));
@@ -55,7 +56,8 @@ export function FirDettaglioLettura({ numeroFir, cliente, form }: { numeroFir?: 
   const fd = form?.form_data ?? {};
   const locale: [string, string][] = [
     ["Produttore", v(form?.produttore_denominazione ?? fd.produttore_denominazione)],
-    ["Luogo produzione", v(fd.cantiereIndirizzo ?? fd.produttore_luogo_produzione)],
+    ["Luogo produzione", v(luogoProduzioneDaBozza(fd))],
+    ["Inizio trasporto", v([data(fd.data_inizio_trasporto), fd.ora_inizio_trasporto].filter((x) => x && x !== "—").join(" "))],
     ["Trasportatore", v(form?.trasportatore_denominazione ?? fd.trasportatore_denominazione)],
     ["Destinatario", v(form?.destinatario_denominazione ?? fd.destinatario_denominazione)],
     ["CER", v(form?.codice_eer ?? fd.codice_eer)],
