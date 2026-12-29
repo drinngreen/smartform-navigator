@@ -11,6 +11,7 @@ import {
   soggettiPerRuolo,
   registraAnagraficheFormulario,
   esitoVuoto,
+  registraDettagliSoggetto,
 } from "@/lib/anagraficaAutoRegistrazione";
 import { vi, beforeEach } from "vitest";
 
@@ -183,6 +184,23 @@ describe("registrazione automatica di cantieri, targhe, autisti e autorizzazioni
     const esito = await registraAnagraficheFormulario(formulario);
     expect(db.inseriti.length).toBe(prima);
     expect(esito).toEqual(esitoVuoto());
+  });
+
+  it("salva il cantiere della scheda separatamente dall'indirizzo aziendale e senza doppioni", async () => {
+    const azienda = { id: "multy", ragione_sociale: "Multy" };
+    const dettagli = { cantiere: { indirizzo: "Via Roma 10", comune: "Torino", provincia: "TO", cap: "10100" } };
+    await registraDettagliSoggetto(azienda, "tenant-multy", dettagli);
+    await registraDettagliSoggetto(azienda, "tenant-multy", dettagli);
+    expect(db.inseriti).toHaveLength(1);
+    expect(db.inseriti[0]).toMatchObject({ tabella: "cliente_cantieri", riga: { cliente_id: "multy", tenant_id: "tenant-multy", indirizzo: "Via Roma 10", note: "CAP 10100" } });
+    expect(db.tabelle.anagrafica_aziende_mp[0].indirizzo).toBe("VIA PISCINA 1");
+  });
+
+  it("conserva il tipo ufficiale e la data dell'autorizzazione inserita dalla scheda", async () => {
+    await registraDettagliSoggetto({ id: "fermet", ragione_sociale: "Fermet" }, "tenant-niyol", {
+      autorizzazione: { ruolo: "DESTINATARIO", numero: "59/2022", tipo: "Autorizzazione Integrata Ambientale", data: "2022-02-03" },
+    });
+    expect(db.inseriti[0]).toMatchObject({ tabella: "cliente_autorizzazioni", riga: { cliente_id: "fermet", tenant_id: "tenant-niyol", tipo: "DESTINATARIO", ente_rilascio: "Autorizzazione Integrata Ambientale", data_inizio: "2022-02-03" } });
   });
 
   it("registra azienda e autista scritti a mano per la prima volta", async () => {

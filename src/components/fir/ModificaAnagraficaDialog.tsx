@@ -9,6 +9,7 @@ import { Label } from "@/components/ui/label";
 import { AutorizzazioniAnagraficaEditor, type AutorizzazioniEditorHandle } from "@/components/fir/AutorizzazioniAnagraficaEditor";
 import { useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { CantieriAnagraficaEditor, type CantieriEditorHandle } from "@/components/fir/CantieriAnagraficaEditor";
 
 export interface AnagraficaModificata {
   id: string;
@@ -50,6 +51,7 @@ export function ModificaAnagraficaDialog({ aziendaId, open, onOpenChange, onSave
   const [saving, setSaving] = useState(false);
   const [tenantId, setTenantId] = useState<string | null>(null);
   const autRef = useRef<AutorizzazioniEditorHandle>(null);
+  const cantieriRef = useRef<CantieriEditorHandle>(null);
 
   useEffect(() => {
     if (!open || !aziendaId) return;
@@ -72,8 +74,9 @@ export function ModificaAnagraficaDialog({ aziendaId, open, onOpenChange, onSave
     const { error } = await supabase.from("anagrafica_aziende_mp" as any).update(payload as any).eq("id", aziendaId);
     if (error) { setSaving(false); toast.error("Anagrafica non aggiornata: " + error.message); return; }
     const okAut = await autRef.current?.salva();
+    const okCantieri = okAut === false ? false : await cantieriRef.current?.salva();
     setSaving(false);
-    if (okAut === false) return;
+    if (okAut === false || okCantieri === false) return;
     await queryClient.invalidateQueries({ queryKey: ["anagrafica-aziende-mp"] });
     toast.success("Anagrafica aggiornata anche nel formulario");
     onSaved?.({
@@ -106,6 +109,7 @@ export function ModificaAnagraficaDialog({ aziendaId, open, onOpenChange, onSave
           </div>
         )}
         {!loading && aziendaId && <AutorizzazioniAnagraficaEditor ref={autRef} clienteId={aziendaId} tenantId={tenantId} />}
+        {!loading && aziendaId && <CantieriAnagraficaEditor ref={cantieriRef} clienteId={aziendaId} tenantId={tenantId} />}
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>Annulla</Button>
           <Button onClick={() => void salva()} disabled={saving || loading}>{saving && <Loader2 className="h-4 w-4 animate-spin" />} Salva e aggiorna il formulario</Button>

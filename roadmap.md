@@ -139,3 +139,7 @@
 
 ## Cartacei veloci 29/12/2026
 - [x] Sezione «Cartacei veloci» nel riquadro dei cartacei (Impianto Multy, scheda Niyol, Console RENTRI, Vista veloce): vidima un numero sul momento, apre il formulario con QR ufficiale, stampa; elenco dei numeri già vidimati liberi. Provata solo con RENTRI finto: nessuna vidimazione reale eseguita in prova.
+
+## Cantiere e tipo autorizzazione in anagrafica 29/12/2026
+- [x] Nuovo soggetto: cantiere separato dalla sede, tipo ufficiale e data autorizzazione salvati e riportati nel formulario; modifica anagrafica con aggiunta cantiere e scelta tipo ufficiale.
+- [x] Verifica completa: 395 test, 62 file, 5/5 rotte; prove browser su nuovo soggetto Multy/Niyol e modifica anagrafica con risposte simulate, nessuna scrittura reale né richiesta RENTRI.

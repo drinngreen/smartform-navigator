@@ -9,6 +9,8 @@ import { toast } from "sonner";
 import { CATEGORIE_SOGGETTO, upsertSoggetto, type SoggettoResult } from "@/lib/anagraficaSync";
 import { supabase } from "@/lib/supabaseClient";
 import { chiaveFiscale, chiaveNome, completezza, giaPresenti, type Ditta } from "@/lib/ditteDoppioni";
+import { registraDettagliSoggetto } from "@/lib/anagraficaAutoRegistrazione";
+import { TIPI_AUTORIZZAZIONE_UFFICIALI } from "@/data/tipiAutorizzazione";
 
 export interface NuovoSoggettoDialogProps {
   open: boolean;
@@ -26,6 +28,9 @@ export interface NuovoSoggettoDialogProps {
       codiceFiscale: string;
       partitaIva: string;
       autorizzazioni: string;
+      tipoAutorizzazione: string;
+      dataAutorizzazione: string;
+      cantiere: { denominazione: string; indirizzo: string; comune: string; provincia: string; cap: string } | null;
     },
   ) => void;
 }
@@ -44,6 +49,12 @@ const EMPTY = {
   pec: "",
   codiceSdi: "",
   autorizzazioni: "",
+  tipoAutorizzazione: "",
+  dataAutorizzazione: "",
+  cantiereIndirizzo: "",
+  cantiereComune: "",
+  cantiereProvincia: "",
+  cantiereCAP: "",
   note: "",
 };
 
@@ -71,6 +82,14 @@ export function NuovoSoggettoDialog({
   const handleSave = async (forza = false) => {
     if (!form.ragioneSociale.trim()) {
       toast.error("La denominazione è obbligatoria");
+      return;
+    }
+    if (!form.cantiereIndirizzo.trim() && [form.cantiereComune, form.cantiereProvincia, form.cantiereCAP].some((v) => v.trim())) {
+      toast.error("Scrivi l'indirizzo del cantiere");
+      return;
+    }
+    if (!form.autorizzazioni.trim() && (form.tipoAutorizzazione || form.dataAutorizzazione)) {
+      toast.error("Scrivi il numero dell'autorizzazione");
       return;
     }
     if (!forza) {
@@ -102,6 +121,18 @@ export function NuovoSoggettoDialog({
         autorizzazioni: form.autorizzazioni.trim(),
         note: form.note.trim(),
       });
+      const cantiere = form.cantiereIndirizzo.trim() ? {
+        denominazione: [form.cantiereIndirizzo.trim(), form.cantiereComune.trim()].filter(Boolean).join(", "),
+        indirizzo: form.cantiereIndirizzo.trim(), comune: form.cantiereComune.trim(),
+        provincia: form.cantiereProvincia.trim().toUpperCase(), cap: form.cantiereCAP.trim(),
+      } : null;
+      await registraDettagliSoggetto({ id: res.azienda_id, ragione_sociale: form.ragioneSociale.trim() }, tenantId, {
+        cantiere: cantiere ?? undefined,
+        autorizzazione: form.autorizzazioni.trim() ? {
+          numero: form.autorizzazioni.trim(), tipo: form.tipoAutorizzazione,
+          data: form.dataAutorizzazione, ruolo: (["PRODUTTORE", "DESTINATARIO", "TRASPORTATORE", "INTERMEDIARIO"].includes(categoria) ? categoria : "DESTINATARIO") as any,
+        } : undefined,
+      });
       const indirizzoCompleto = [
         form.indirizzo.trim(),
         [form.cap.trim(), form.comune.trim(), form.provincia.trim() ? `(${form.provincia.trim()})` : ""]
@@ -122,6 +153,9 @@ export function NuovoSoggettoDialog({
         codiceFiscale: form.codiceFiscale.trim(),
         partitaIva: form.partitaIva.trim(),
         autorizzazioni: form.autorizzazioni.trim(),
+        tipoAutorizzazione: form.tipoAutorizzazione,
+        dataAutorizzazione: form.dataAutorizzazione,
+        cantiere,
       });
       onOpenChange(false);
       setForm({ ...EMPTY });
@@ -152,6 +186,7 @@ export function NuovoSoggettoDialog({
   const hasErrors = Object.entries(form).some(([k, v]) => {
     const labels: Record<string, string> = {
       codiceFiscale: "Codice Fiscale", partitaIva: "Partita IVA", cap: "CAP", provincia: "Provincia",
+      cantiereCAP: "CAP", cantiereProvincia: "Provincia",
       telefono: "Telefono", cellulare: "Cellulare", email: "Email", pec: "PEC", codiceSdi: "Codice SDI",
     };
     return labels[k] ? !!autoValidateByLabel(labels[k], String(v ?? "")) : false;
@@ -195,6 +230,23 @@ export function NuovoSoggettoDialog({
           {f("codiceSdi", "Codice SDI (fatturazione)")}
         </div>
         {f("autorizzazioni", "Autorizzazioni")}
+        <div className="space-y-1">
+          <Label htmlFor="nuovo-tipo-autorizzazione" className="text-xs">Tipo di autorizzazione</Label>
+          <select id="nuovo-tipo-autorizzazione" value={form.tipoAutorizzazione} onChange={(e) => set("tipoAutorizzazione", e.target.value)} className="w-full h-8 rounded-md border border-input bg-background px-2 text-sm">
+            <option value="">-- Tipo di autorizzazione --</option>
+            {TIPI_AUTORIZZAZIONE_UFFICIALI.map((t) => <option key={t.codice} value={t.testo}>{t.breve}</option>)}
+          </select>
+        </div>
+        <div className="space-y-1"><Label htmlFor="nuovo-data-autorizzazione" className="text-xs">Data di autorizzazione</Label><Input id="nuovo-data-autorizzazione" type="date" value={form.dataAutorizzazione} onChange={(e) => set("dataAutorizzazione", e.target.value)} /></div>
+        <div className="space-y-2 border-t pt-3">
+          <h3 className="text-sm font-semibold">Cantiere / luogo di produzione</h3>
+          <div className="grid grid-cols-2 gap-3">
+            {f("cantiereIndirizzo", "Indirizzo cantiere")}
+            {f("cantiereComune", "Comune cantiere")}
+            {f("cantiereProvincia", "Provincia cantiere")}
+            {f("cantiereCAP", "CAP cantiere")}
+          </div>
+        </div>
         {f("note", "Note")}
         {simili && simili.length > 0 && (
           <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm space-y-1">

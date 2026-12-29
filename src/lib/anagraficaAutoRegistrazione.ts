@@ -294,6 +294,17 @@ async function registraAutorizzazione(azienda: any, a: DettagliFormulario["autor
   else esito.autorizzazioniCreate.push(`${azienda.ragione_sociale} n. ${a.numero}`);
 }
 
+/** Salva i dettagli inseriti nella scheda senza confondere cantiere e sede legale. */
+export async function registraDettagliSoggetto(azienda: { id: string; ragione_sociale: string }, tenantId: string, dettagli: {
+  cantiere?: NonNullable<DettagliFormulario["cantiere"]>;
+  autorizzazione?: DettagliFormulario["autorizzazioni"][number];
+}): Promise<void> {
+  const esito = esitoVuoto();
+  if (dettagli.cantiere?.indirizzo.trim()) await registraCantiere(azienda, dettagli.cantiere, tenantId, esito);
+  if (dettagli.autorizzazione?.numero.trim()) await registraAutorizzazione(azienda, dettagli.autorizzazione, tenantId, esito);
+  if (esito.errori.length) throw new Error(esito.errori.join(" · "));
+}
+
 
 
 /** Ricerca l'azienda già presente in anagrafica, senza crearne una nuova. */

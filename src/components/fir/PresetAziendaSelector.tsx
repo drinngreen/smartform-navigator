@@ -71,7 +71,7 @@ const testoUfficiale = (codice: string) =>
   TIPI_AUTORIZZAZIONE_UFFICIALI.find((t) => t.codice === codice)?.testo ?? "";
 
 const tipoUfficialeDaAutorizzazione = (row: any): string => {
-  const raw = [row?.ente_rilascio, row?.note, row?.tipo_autorizzazione]
+  const raw = [row?.ente_rilascio, row?.note, row?.tipo_autorizzazione, row?.tipo]
     .filter(Boolean)
     .join(" ")
     .toLowerCase();
@@ -791,6 +791,7 @@ export function PresetAziendaSelector({
           open={modificaOpen}
           onOpenChange={setModificaOpen}
           onSaved={(r) => {
+            setClienteIds((ids) => [...ids]);
             const piva = r.partita_iva || r.codice_fiscale;
             setClienteNome(r.ragione_sociale);
             setAllCompanies((prev) => prev.map((x) => (x.id === r.id ? { ...x, ...r } : x)));
@@ -834,8 +835,9 @@ export function PresetAziendaSelector({
               piva: s.partitaIva || s.codiceFiscale,
             });
             if (s.autorizzazioni) {
-              onSelectAutorizzazione({ numero: s.autorizzazioni, tipo: ruolo || "", data: "" });
+              onSelectAutorizzazione({ numero: s.autorizzazioni, tipo: s.tipoAutorizzazione, data: s.dataAutorizzazione });
             }
+            if (s.cantiere) onSelectCantiere?.(s.cantiere);
           }}
         />
 

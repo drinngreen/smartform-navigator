@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { calcolaScadenza } from "@/lib/autorizzazioneScadenza";
+import { TIPI_AUTORIZZAZIONE_UFFICIALI } from "@/data/tipiAutorizzazione";
 
 export interface AutorizzazioniEditorHandle { salva: () => Promise<boolean> }
 
@@ -95,6 +96,10 @@ export const AutorizzazioniAnagraficaEditor = forwardRef<AutorizzazioniEditorHan
             <div className="col-span-2"><Label className="text-xs">Tipologia (es. Art. 208, AUA, Albo cat. 4)</Label><Input value={r.tipo} onChange={(e) => set(i, "tipo", e.target.value)} /></div>
             <div className="col-span-2"><Label className="text-xs">Numero autorizzazione</Label><Input value={r.numero_autorizzazione} onChange={(e) => set(i, "numero_autorizzazione", e.target.value)} /></div>
             <div className="col-span-2"><Label className="text-xs">Ente di rilascio</Label><Input value={r.ente_rilascio} onChange={(e) => set(i, "ente_rilascio", e.target.value)} /></div>
+            <div className="col-span-6"><Label htmlFor={`tipo-aut-${i}`} className="text-xs">Tipo di autorizzazione</Label><select id={`tipo-aut-${i}`} className="w-full h-9 rounded-md border border-input bg-background px-2 text-sm" value={TIPI_AUTORIZZAZIONE_UFFICIALI.some((t) => t.testo === r.ente_rilascio) ? r.ente_rilascio : ""} onChange={(e) => set(i, "ente_rilascio", e.target.value)}>
+              <option value="">-- Scegli il tipo ufficiale --</option>
+              {TIPI_AUTORIZZAZIONE_UFFICIALI.map((t) => <option key={t.codice} value={t.testo}>{t.breve}</option>)}
+            </select></div>
             <div className="col-span-2"><Label className="text-xs">Data di emissione</Label><Input type="date" value={r.data_inizio} onChange={(e) => set(i, "data_inizio", e.target.value)} /></div>
             <div><Label className="text-xs">Durata (anni)</Label><Input inputMode="decimal" value={r.durata_anni} onChange={(e) => set(i, "durata_anni", e.target.value)} /></div>
             <div className="col-span-2">
