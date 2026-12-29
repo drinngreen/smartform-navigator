@@ -131,3 +131,8 @@
 - [ ] Ripristino Multy: solo dopo la conferma dal RENTRI, con la procedura in docs/RENTRI_GATE.md
 - [ ] Pulsante «ho verificato sul RENTRI, sblocca» per gli invii dall'esito incerto (oggi solo procedura amministrativa)
 - [x] 28/12: stampa dei formulari cartacei: finestra aperta subito al clic, stampa solo a pagine caricate, stampa dalla pagina se i popup sono bloccati (tendina bozze e Gestione FIR provate; «Salva e stampa» non provato dal vivo; in attesa della risposta dell'utente su cosa vede)
+
+## QR cartacei e certificato VPS 29/12/2026
+- [x] Identificato il problema segnalato: il formulario viene stampato, manca il QR ufficiale.
+- [x] Verificato in sola lettura lo stato centrale: Multy ancora sospesa per il 423 del 21/12; il recupero QR passa da questo controllo.
+- [ ] Verificare il certificato sostituito con una sola lettura ufficiale di vidimazione e ripristino controllato — attende autorizzazione nella domanda «Verifica Multy»; nessuna richiesta RENTRI eseguita.
