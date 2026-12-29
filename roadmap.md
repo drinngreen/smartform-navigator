@@ -135,4 +135,4 @@
 ## QR cartacei e certificato VPS 29/12/2026
 - [x] Identificato il problema segnalato: il formulario viene stampato, manca il QR ufficiale.
 - [x] Verificato in sola lettura lo stato centrale: Multy ancora sospesa per il 423 del 21/12; il recupero QR passa da questo controllo.
-- [ ] Verificare il certificato sostituito con una sola lettura ufficiale di vidimazione e ripristino controllato — attende autorizzazione nella domanda «Verifica Multy»; nessuna richiesta RENTRI eseguita.
+- [x] Singola lettura ufficiale autorizzata dal titolare il 29/12 alle 09:23 UTC: ZRZXR 000776 CV, risposta RENTRI 200 con qr_code_bytes; Multy riattivata dal gate a 5 secondi, automatiche ancora ferme, nessun invio di formulari. Stampa in ufficio non esercitata durante questa verifica.
